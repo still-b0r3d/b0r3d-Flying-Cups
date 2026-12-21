@@ -1,0 +1,5 @@
+bin/
+*.ini
+*.tmp
+Thumbs.db
+desktop.ini
