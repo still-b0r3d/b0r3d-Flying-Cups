@@ -365,7 +365,7 @@ namespace FlyingCups
                 lastTicks = clock.ElapsedTicks;
 
                 timer = new Timer();
-                timer.Interval = 16;
+                timer.Interval = StarfieldRenderer.FrameInterval;
                 timer.Tick += OnTick;
                 timer.Start();
             }

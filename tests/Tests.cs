@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace FlyingCups.Tests
@@ -49,7 +52,9 @@ namespace FlyingCups.Tests
             Run("settings: portable-first saves b0r3dFlyingCups.ini when exe folder is writable", TestSettingsPortableFirst);
             Run("settings: falls back to LocalAppData settings.ini when exe folder is read-only", TestSettingsReadOnlyFallback);
 
-            Run("renderer: offscreen GDI+ render draws stars, cups, and Ruckus cameo cleanly", TestRendererSmoke);
+            Run("renderer: offscreen render draws stars, cups, and Ruckus cameo cleanly", TestRendererSmoke);
+            Run("renderer: a window that only gets the changed parts shows the whole picture", TestRendererChangedParts);
+            Run("speed: three big screens with 20 cups are drawn faster than GDI+ draws one big cup", TestDrawingSpeed);
             Run("ui: SettingsForm initializes controls, footer version/build stamp, and disposes cleanly", TestSettingsFormLayoutAndFooter);
             Run("preview: ScreensaverForm attaches as WS_CHILD to parent HWND and detects parent close", TestPreviewParentAttach);
 
@@ -567,6 +572,100 @@ namespace FlyingCups.Tests
                 }
                 Check(nonBlack > 50, "Expected visible rendered pixels on offscreen frame, got " + nonBlack);
             }
+        }
+
+        static void TestRendererChangedParts()
+        {
+            const int Width = 900;
+            const int Height = 500;
+            var engine = new StarfieldEngine(Width, Height, new Settings { CupCount = 12, RuckusCameo = true }, new Random(31));
+            engine.TriggerRuckusCameoNow();
+
+            // Something else than black, so the first frame has to cover all of it
+            var window = new int[Width * Height];
+            for (int i = 0; i < window.Length; i++)
+                window[i] = 0x123456;
+            var frame = new int[Width * Height];
+
+            using (var renderer = new StarfieldRenderer())
+            using (var bmp = new Bitmap(Width, Height, PixelFormat.Format32bppRgb))
+            {
+                for (int n = 0; n < 40; n++)
+                {
+                    engine.Step(0.04);
+                    renderer.Draw(engine);
+                    using (Graphics g = Graphics.FromImage(bmp))
+                        renderer.CopyTo(g);
+                    BitmapData data = bmp.LockBits(new Rectangle(0, 0, Width, Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                    Marshal.Copy(data.Scan0, frame, 0, frame.Length);
+                    bmp.UnlockBits(data);
+
+                    IntPtr changed = renderer.CreateChangedRegion();
+                    using (Region region = Region.FromHrgn(changed))
+                    using (var asIs = new Matrix())
+                    {
+                        foreach (RectangleF part in region.GetRegionScans(asIs))
+                        {
+                            for (int y = (int)part.Top; y < (int)part.Bottom; y++)
+                                Array.Copy(frame, y * Width + (int)part.Left, window, y * Width + (int)part.Left, (int)part.Width);
+                        }
+                    }
+                    NativeMethods.DeleteObject(changed);
+
+                    for (int i = 0; i < frame.Length; i++)
+                    {
+                        if (((window[i] ^ frame[i]) & 0xFFFFFF) != 0)
+                            throw new Exception("Frame " + n + " changed pixel " + i % Width + "," + i / Width + " without saying so");
+                    }
+                }
+            }
+        }
+
+        // All screens are drawn on one thread, so a round of them has to stay far below a frame's 16 ms.
+        // A limit in milliseconds would fail on a slow or busy PC. So the round races GDI+ shrinking and
+        // turning a single big cup, which is how every cup was drawn at first: they take turns, and only
+        // the fastest run of each counts.
+        static void TestDrawingSpeed()
+        {
+            Size[] screens = { new Size(2560, 1440), new Size(1920, 1080), new Size(3840, 2160) };
+            var engines = new StarfieldEngine[screens.Length];
+            var renderers = new StarfieldRenderer[screens.Length];
+            for (int i = 0; i < screens.Length; i++)
+            {
+                engines[i] = new StarfieldEngine(screens[i].Width, screens[i].Height, new Settings { CupCount = 20 }, new Random(60 + i));
+                renderers[i] = new StarfieldRenderer();
+            }
+
+            long round = long.MaxValue;
+            long oneCup = long.MaxValue;
+            using (Bitmap cup = Resources.LoadCupBitmap())
+            using (var bmp = new Bitmap(700, 700, PixelFormat.Format32bppPArgb))
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                g.TranslateTransform(350, 350);
+                g.RotateTransform(20);
+                for (int n = 0; n < 40; n++)
+                {
+                    long start = Stopwatch.GetTimestamp();
+                    for (int i = 0; i < screens.Length; i++)
+                    {
+                        engines[i].Step(1.0 / 60.0);
+                        renderers[i].Draw(engines[i]);
+                    }
+                    long between = Stopwatch.GetTimestamp();
+                    g.DrawImage(cup, new Rectangle(-230, -230, 460, 460));
+                    long end = Stopwatch.GetTimestamp();
+                    round = Math.Min(round, between - start);
+                    oneCup = Math.Min(oneCup, end - between);
+                }
+            }
+            for (int i = 0; i < renderers.Length; i++)
+                renderers[i].Dispose();
+
+            double toMs = 1000.0 / Stopwatch.Frequency;
+            Check(round < oneCup, "Three screens took " + (round * toMs).ToString("0.0") + " ms, one cup with GDI+ " +
+                (oneCup * toMs).ToString("0.0") + " ms");
         }
 
         static void TestSettingsFormLayoutAndFooter()

@@ -33,8 +33,8 @@ if defined FLYINGCUPS_BUILD set "BUILD=%FLYINGCUPS_BUILD:~0,7%"
 if not exist bin\obj mkdir bin\obj
 > bin\obj\BuildInfo.cs echo namespace FlyingCups { static class BuildInfo { public const string Commit = "%BUILD%"; } }
 
-rem /codepage:65001 reads the source as UTF-8
-set "OPTS=/nologo /debug- /codepage:65001 /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll"
+rem /codepage:65001 reads the source as UTF-8, /unsafe lets the drawing loops write pixels directly
+set "OPTS=/nologo /debug- /unsafe /codepage:65001 /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll"
 set "RES=/resource:assets\cupfull.png,FlyingCups.cupfull.png /resource:assets\cup.ico,FlyingCups.cup.ico /resource:assets\ruckus.jpg,FlyingCups.ruckus.jpg"
 
 "%CSC%" %OPTS% %RES% /optimize+ /target:winexe /win32icon:assets\cup.ico /win32manifest:assets\FlyingCups.manifest /out:bin\b0r3dFlyingCups.scr src\*.cs bin\obj\BuildInfo.cs

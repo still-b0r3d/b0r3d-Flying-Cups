@@ -41,7 +41,7 @@ namespace FlyingCups
             this.lastTicks = frameClock.ElapsedTicks;
 
             this.frameTimer = new Timer();
-            this.frameTimer.Interval = 16;
+            this.frameTimer.Interval = StarfieldRenderer.FrameInterval;
             this.frameTimer.Tick += OnFrameTick;
         }
 
@@ -65,7 +65,7 @@ namespace FlyingCups
             this.lastTicks = frameClock.ElapsedTicks;
 
             this.frameTimer = new Timer();
-            this.frameTimer.Interval = 16;
+            this.frameTimer.Interval = StarfieldRenderer.FrameInterval;
             this.frameTimer.Tick += OnFrameTick;
         }
 
@@ -75,9 +75,11 @@ namespace FlyingCups
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             BackColor = Color.Black;
-            DoubleBuffered = true;
+
+            // No double buffering by Windows Forms: the renderer keeps the finished picture itself, and
+            // Windows Forms would make a new buffer as big as the screen for every paint, which takes
+            // longer than all the drawing.
             SetStyle(
-                ControlStyles.OptimizedDoubleBuffer |
                 ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.UserPaint |
                 ControlStyles.Opaque,
@@ -103,6 +105,7 @@ namespace FlyingCups
                 engine.Resize(ClientSize.Width, ClientSize.Height);
             }
 
+            ShowNextFrame();
             lastTicks = frameClock.ElapsedTicks;
             frameTimer.Start();
         }
@@ -154,7 +157,16 @@ namespace FlyingCups
             lastTicks = now;
 
             engine.Step(dt);
-            Invalidate();
+            ShowNextFrame();
+        }
+
+        // Draws the frame in memory and asks Windows to paint the parts of the window it changed.
+        void ShowNextFrame()
+        {
+            renderer.Draw(engine);
+            IntPtr changed = renderer.CreateChangedRegion();
+            NativeMethods.InvalidateRgn(Handle, changed, false);
+            NativeMethods.DeleteObject(changed);
         }
 
         protected override void OnResize(EventArgs e)
@@ -173,7 +185,7 @@ namespace FlyingCups
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            renderer.Render(e.Graphics, engine);
+            renderer.CopyTo(e.Graphics);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
