@@ -2,6 +2,8 @@
 
 A standalone, zero-dependency native Windows screensaver (`b0r3dFlyingCups.scr`) bringing the classic **b0r3d 95** Flying Cups & Starfield straight to your desktop.
 
+![Green b0r3d mugs flying out of a field of streaking stars, turning as they come closer](docs/images/1-flying-cups.gif)
+
 Version 1.1, for Windows 10 and 11 (high-DPI & multi-monitor ready). Made by [b0r3d.org](https://b0r3d.org).
 
 ## Getting it & Installing
@@ -26,6 +28,8 @@ Version 1.1, for Windows 10 and 11 (high-DPI & multi-monitor ready). Made by [b0
 
 Open **Configure** (or click **Settings…** in Windows Screen Saver Settings) to tune the simulation with a live mini-preview:
 
+![The settings window: a live preview with colored cups and the clock, sliders for the cups, speed, stars and size, and the options below](docs/images/5-settings.png)
+
 - **Flying Cups** (`1–20`, default `7`) — number of b0r3d coffee mugs flying through space.
 - **Speed** (`25%–250%`, default `100%`) — warp speed of both stars and mugs, delta-time normalized so 60 Hz, 144 Hz, and 240 Hz monitors run identically.
 - **Star Density** (`0%–200%`, default `100%`) — density of the 3D streaking starfield.
@@ -37,6 +41,12 @@ Open **Configure** (or click **Settings…** in Windows Screen Saver Settings) t
 - **Cups in mixed colors** (default `off`) — green, blue, purple, pink, orange and grey ones instead of all green.
 - **Scan lines** (default `off`) — the dark lines of an old monitor, sized to fit your screen.
 - **One big sky across all monitors (beta)** (default `off`) — joins your monitors into one sky. Everything flies out of the middle of the primary monitor, and a cup that leaves one screen flies on over the next. It needs at least two monitors. It's a beta: monitors with very different pixel sizes won't line up exactly.
+
+| Cups in mixed colors | The clock, with scan lines on |
+| :---: | :---: |
+| ![Orange, purple, pink, blue, grey and green mugs among the stars](docs/images/2-mixed-colors.png) | ![A big green mug and the time in green dots, both with the dark lines of an old monitor](docs/images/3-clock-and-scan-lines.png) |
+
+![One big sky on three monitors side by side: a mug is halfway from the middle monitor to the left one](docs/images/4-big-sky.png)
 
 ### Portable-First Settings
 
