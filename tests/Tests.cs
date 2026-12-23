@@ -604,38 +604,40 @@ namespace FlyingCups.Tests
 
         static void TestFullscreenForms()
         {
-            // The windows are only made here, never shown.
+            // The windows are only made here, never shown. Windows Forms keeps a window no bigger than the real
+            // desktop, and a build machine has a small one, so the monitors are half as big.
+            Rectangle[] monitors = Array.ConvertAll(ThreeMonitors, m => new Rectangle(m.X / 2, m.Y / 2, m.Width / 2, m.Height / 2));
             var settings = new Settings { BigSky = true, Clock = ClockPlace.PrimaryMonitor };
-            ScreensaverForm[] forms = Program.CreateForms(ThreeMonitors, 1, settings, delegate { }, Point.Empty);
+            ScreensaverForm[] forms = Program.CreateForms(monitors, 1, settings, delegate { }, Point.Empty);
             try
             {
                 Check(forms.Length == 3, "Expected a window for each monitor");
                 for (int i = 0; i < 3; i++)
                 {
-                    Check(forms[i].Bounds == ThreeMonitors[i], "Window " + i + " isn't on its monitor: " + forms[i].Bounds);
+                    Check(forms[i].Bounds == monitors[i], "Window " + i + " isn't on its monitor: " + forms[i].Bounds);
                     Check(forms[i].Flight == forms[0].Flight, "Window " + i + " has a sky of its own");
                     Check(forms[i].View == forms[0].Flight.Engine.GetScreen(i), "Window " + i + " shows the wrong part: " + forms[i].View);
                     Check(forms[i].ShowsClock == (i == 1), "The clock belongs on the primary monitor only");
                 }
-                Check(forms[0].Flight.Engine.Width == 2420, "Making the windows changed the size of the sky");
+                Check(forms[0].Flight.Engine.Width == 1210, "Making the windows changed the size of the sky");
             }
             finally { foreach (ScreensaverForm form in forms) form.Dispose(); }
 
             settings = new Settings { BigSky = false, Clock = ClockPlace.AllMonitors };
-            forms = Program.CreateForms(ThreeMonitors, 1, settings, delegate { }, Point.Empty);
+            forms = Program.CreateForms(monitors, 1, settings, delegate { }, Point.Empty);
             try
             {
                 for (int i = 0; i < 3; i++)
                 {
                     Check(i == 0 || forms[i].Flight != forms[0].Flight, "Two windows share a sky");
-                    Check(forms[i].View == new Rectangle(Point.Empty, ThreeMonitors[i].Size), "Window " + i + " doesn't show all of its sky");
+                    Check(forms[i].View == new Rectangle(Point.Empty, monitors[i].Size), "Window " + i + " doesn't show all of its sky");
                     Check(forms[i].ShowsClock, "The clock is missing on window " + i);
                 }
             }
             finally { foreach (ScreensaverForm form in forms) form.Dispose(); }
 
             // One monitor: there's nothing to join.
-            forms = Program.CreateForms(new[] { ThreeMonitors[0] }, 0, new Settings { BigSky = true }, delegate { }, Point.Empty);
+            forms = Program.CreateForms(new[] { monitors[0] }, 0, new Settings { BigSky = true }, delegate { }, Point.Empty);
             Check(forms[0].Flight.Engine.Cups.Length == 7 && !forms[0].ShowsClock, "A single monitor got the wrong sky");
             forms[0].Dispose();
         }
