@@ -13,16 +13,7 @@ namespace FlyingCups
     {
         public const int SmallestSize = 6;
 
-        public sealed class Copy
-        {
-            // The picture's width and height, without the clear border of one pixel around it
-            public int Size;
-
-            // (Size + 2) * (Size + 2) pixels, 0xAARRGGBB with the colors already times the alpha
-            public int[] Pixels;
-        }
-
-        readonly List<Copy> copies = new List<Copy>(); // biggest first
+        readonly List<Picture> copies = new List<Picture>(); // biggest first
 
         public SizedPicture(Bitmap picture)
         {
@@ -32,19 +23,31 @@ namespace FlyingCups
                 copies.Add(MakeCopy(picture, size));
         }
 
+        // The same picture of a cup in another color
+        public SizedPicture(SizedPicture green, int color)
+        {
+            foreach (Picture copy in green.copies)
+            {
+                var painted = new Picture(copy.Width, copy.Height);
+                copy.Pixels.CopyTo(painted.Pixels, 0);
+                CupColors.Paint(painted.Pixels, color);
+                copies.Add(painted);
+            }
+        }
+
         // The copy closest to the size asked for. It is shrunk or stretched by some 7 percent at most, so
         // a growing cup stays equally soft. Only cups bigger than the biggest copy are stretched more.
-        public Copy For(float size)
+        public Picture For(float size)
         {
             int i = copies.Count - 1;
-            while (i > 0 && copies[i].Size < size * 0.935f) i--;
+            while (i > 0 && copies[i].Width < size * 0.935f) i--;
             return copies[i];
         }
 
-        static Copy MakeCopy(Bitmap picture, int size)
+        static Picture MakeCopy(Bitmap picture, int size)
         {
             int full = size + 2;
-            var copy = new Copy { Size = size, Pixels = new int[full * full] };
+            var copy = new Picture(size, size);
             using (var bitmap = new Bitmap(full, full, PixelFormat.Format32bppPArgb))
             {
                 using (Graphics g = Graphics.FromImage(bitmap))

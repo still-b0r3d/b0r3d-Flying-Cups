@@ -9,21 +9,21 @@ namespace FlyingCups
     // big turned cup and three screens have to fit into 16 ms.
     sealed unsafe class StarfieldRenderer : IDisposable
     {
-        // Windows rounds a timer's wait up to its next beat of 15.6 ms: asking for 15 gives 64 frames
-        // a second, asking for 16 only 32.
-        public const int FrameInterval = 15;
-
         // How far the ends of a star's streak stick out, in pixels
         const float StreakEnd = 0.3f;
 
+        // Streaks are drawn in pieces of this many pixels. One box around a long slanted one would be
+        // mostly empty, and all of it would have to be wiped and copied.
+        const int StreakPiece = 32;
+
         readonly List<ProjectedStar> starBuffer = new List<ProjectedStar>(1024);
         readonly List<ProjectedSprite> spriteBuffer = new List<ProjectedSprite>(32);
-        SizedPicture cupPicture;
-        SizedPicture ruckusPicture;
+        readonly ClockFace clock = new ClockFace();
+        int[] scanLines;
         Canvas canvas;
         bool disposed;
 
-        // Draws the next frame and puts all of it on g.
+        // Draws the next frame of the whole sky and puts all of it on g.
         public void Render(Graphics g, StarfieldEngine engine)
         {
             if (disposed || g == null || engine == null) return;
@@ -31,49 +31,106 @@ namespace FlyingCups
             CopyTo(g);
         }
 
-        // Draws the next frame in memory.
+        // Draws the next frame of the whole sky in memory.
         public void Draw(StarfieldEngine engine)
         {
-            if (disposed || engine == null) return;
-            if (canvas == null || canvas.Width != engine.Width || canvas.Height != engine.Height)
+            Draw(engine, new Rectangle(0, 0, engine.Width, engine.Height), engine.Settings.Clock != ClockPlace.Off);
+        }
+
+        // Draws the next frame of one screen in memory. "screen" is the part of the sky it shows.
+        public void Draw(StarfieldEngine engine, Rectangle screen, bool withClock)
+        {
+            if (disposed) return;
+            if (canvas == null || canvas.Width != screen.Width || canvas.Height != screen.Height)
             {
                 if (canvas != null) canvas.Dispose();
                 canvas = null;
-                canvas = new Canvas(engine.Width, engine.Height);
+                canvas = new Canvas(screen.Width, screen.Height);
+                scanLines = GetScanLines(Math.Min(screen.Width, screen.Height));
             }
-
-            // Asked for before the first cup or cameo needs them, so the flight never waits.
-            if (cupPicture == null) cupPicture = Resources.CupPicture;
-            if (ruckusPicture == null && engine.Settings.RuckusCameo) ruckusPicture = Resources.RuckusPicture;
+            LoadPictures(engine.Settings);
 
             canvas.StartFrame();
+            DrawStars(engine, screen);
+            if (withClock) DrawClock(engine.ElapsedTime);
+            DrawSprites(engine, screen);
+            if (engine.Settings.ScanLines) canvas.DimRows(scanLines);
+        }
 
-            // 1. The streaking stars
+        // Asked for before the first cup or cameo needs them, so the flight never waits. They're made only once.
+        static void LoadPictures(Settings settings)
+        {
+            for (int color = 0; color < (settings.MixedColors ? CupColors.Count : 1); color++)
+                Resources.GetCupPicture(color);
+            if (settings.RuckusCameo)
+                Resources.GetRuckusPicture();
+        }
+
+        void DrawStars(StarfieldEngine engine, Rectangle screen)
+        {
             engine.GetVisibleStars(starBuffer);
             for (int i = 0; i < starBuffer.Count; i++)
             {
                 ProjectedStar s = starBuffer[i];
+                float x = s.Sx - screen.X;
+                float y = s.Sy - screen.Y;
                 int level = Math.Max(0, Math.Min(255, (int)(255.0f * s.Brightness)));
                 if (Math.Abs(s.Sx - s.Px) < 0.75f && Math.Abs(s.Sy - s.Py) < 0.75f)
                 {
                     // Distant stars, and all of them at very high frame rates, still paint a visible speck.
-                    DrawStreak(s.Sx, s.Sy, s.Sx + 0.9f, s.Sy + 0.2f, level);
+                    DrawStreak(x, y, x + 0.9f, y + 0.2f, level);
                 }
                 else
                 {
-                    DrawStreak(s.Px, s.Py, s.Sx, s.Sy, level);
+                    DrawStreak(s.Px - screen.X, s.Py - screen.Y, x, y, level);
                 }
             }
+        }
 
-            // 2. The cups (and now and then Ruckus), the farthest first
+        // The cups (and now and then Ruckus), the farthest first
+        void DrawSprites(StarfieldEngine engine, Rectangle screen)
+        {
             engine.GetDepthSortedSprites(spriteBuffer);
             for (int i = 0; i < spriteBuffer.Count; i++)
             {
                 ProjectedSprite sp = spriteBuffer[i];
-                SizedPicture picture = sp.Kind == SpriteKind.Ruckus ? ruckusPicture : cupPicture;
-                if (sp.Alpha <= 0.005f || picture == null) continue;
-                DrawSprite(picture.For(sp.Size), sp);
+                if (sp.Alpha <= 0.005f) continue;
+                SizedPicture picture = sp.Kind == SpriteKind.Ruckus ? Resources.GetRuckusPicture() : Resources.GetCupPicture(sp.Color);
+                Picture copy = picture.For(sp.Size);
+                DrawPicture(copy, sp.Cx - screen.X, sp.Cy - screen.Y, copy.Width / (double)sp.Size, sp.RotationRadians, sp.Alpha);
             }
+        }
+
+        // The clock hangs among the stars, behind the cups. It never stands still: a clock that does
+        // burns itself into some screens, which is what a screen saver is there to prevent.
+        void DrawClock(double seconds)
+        {
+            int dot = (int)Math.Ceiling(Math.Min(canvas.Width, canvas.Height) / 140.0);
+            Picture face = clock.For(DateTime.Now, dot);
+            double x = Drift(seconds / 610.0 + 0.085, canvas.Width, face.Width, dot * 6);
+            double y = Drift(seconds / 430.0 - 0.085, canvas.Height, face.Height, dot * 6);
+            DrawPicture(face, x, y, 1.0, 0.0, 1.0);
+        }
+
+        // Where the clock's middle is after so many rounds between the two edges of the screen
+        internal static double Drift(double rounds, int room, int size, int margin)
+        {
+            double reach = Math.Max(0.0, (room - size) * 0.5 - margin);
+            return room * 0.5 + reach * Math.Sin(rounds * 2.0 * Math.PI);
+        }
+
+        // An old monitor shows about 360 lines, whatever the size of the screen: bright in their middle and
+        // dark between them. This is what each row keeps, of 256.
+        internal static int[] GetScanLines(int height)
+        {
+            var shares = new int[Math.Max(2, (int)Math.Round(height / 360.0))];
+            double shift = shares.Length == 2 ? 0.0 : 0.5;
+            for (int i = 0; i < shares.Length; i++)
+            {
+                double dark = 0.5 - 0.5 * Math.Cos((i + shift) / shares.Length * 2.0 * Math.PI);
+                shares[i] = (int)Math.Round(256.0 * (1.0 - 0.6 * dark));
+            }
+            return shares;
         }
 
         // The parts of the picture that the last frame changed, as a Windows region. The caller deletes it.
@@ -112,26 +169,34 @@ namespace FlyingCups
             int first = (int)Math.Floor(start + 0.5f);
             int last = (int)Math.Floor(end + 0.5f);
 
-            float bFirst = b0 + (first - a0) * slope;
-            float bLast = b0 + (last - a0) * slope;
-            int low = (int)Math.Floor(Math.Min(bFirst, bLast));
-            int high = (int)Math.Floor(Math.Max(bFirst, bLast)) + 1;
-            int left = Math.Max(0, steep ? low : first);
-            int top = Math.Max(0, steep ? first : low);
-            int right = Math.Min(canvas.Width, (steep ? high : last) + 1);
-            int bottom = Math.Min(canvas.Height, (steep ? last : high) + 1);
-            if (left >= right || top >= bottom) return;
-            canvas.MarkPainted(left, top, right, bottom);
-            Rectangle box = Rectangle.FromLTRB(left, top, right, bottom);
+            // Only the part that can be on this screen
+            first = Math.Max(first, 0);
+            last = Math.Min(last, (steep ? canvas.Height : canvas.Width) - 1);
 
-            for (int a = first; a <= last; a++)
+            for (int from = first; from <= last; from += StreakPiece)
             {
-                float part = Math.Min(end, a + 0.5f) - Math.Max(start, a - 0.5f);
-                float b = b0 + (a - a0) * slope;
-                int near = (int)Math.Floor(b);
-                float beyond = b - near;
-                Light(box, steep ? near : a, steep ? a : near, level, part * (1.0f - beyond));
-                Light(box, steep ? near + 1 : a, steep ? a : near + 1, level, part * beyond);
+                int to = Math.Min(last, from + StreakPiece - 1);
+                float bFrom = b0 + (from - a0) * slope;
+                float bTo = b0 + (to - a0) * slope;
+                int low = (int)Math.Floor(Math.Min(bFrom, bTo));
+                int high = (int)Math.Floor(Math.Max(bFrom, bTo)) + 1;
+                int left = Math.Max(0, steep ? low : from);
+                int top = Math.Max(0, steep ? from : low);
+                int right = Math.Min(canvas.Width, (steep ? high : to) + 1);
+                int bottom = Math.Min(canvas.Height, (steep ? to : high) + 1);
+                if (left >= right || top >= bottom) continue;
+                canvas.MarkPainted(left, top, right, bottom);
+                Rectangle box = Rectangle.FromLTRB(left, top, right, bottom);
+
+                for (int a = from; a <= to; a++)
+                {
+                    float part = Math.Min(end, a + 0.5f) - Math.Max(start, a - 0.5f);
+                    float b = b0 + (a - a0) * slope;
+                    int near = (int)Math.Floor(b);
+                    float beyond = b - near;
+                    Light(box, steep ? near : a, steep ? a : near, level, part * (1.0f - beyond));
+                    Light(box, steep ? near + 1 : a, steep ? a : near + 1, level, part * beyond);
+                }
             }
         }
 
@@ -148,43 +213,46 @@ namespace FlyingCups
             *pixel = 0xFF000000 | (uint)lit * 0x010101;
         }
 
-        // Turns, shrinks and blends a ready-made picture. For every pixel on the screen it walks back
-        // into the picture and mixes the four picture pixels around that spot.
-        void DrawSprite(SizedPicture.Copy copy, ProjectedSprite sp)
+        // Turns, shrinks and blends a ready-made picture around the point cx, cy. For every pixel on the
+        // screen it walks back into the picture and mixes the four picture pixels around that spot.
+        // "scale" is how many of the picture's pixels go into one on the screen.
+        void DrawPicture(Picture picture, double cx, double cy, double scale, double angle, double alphaPart)
         {
-            double cos = Math.Cos(sp.RotationRadians);
-            double sin = Math.Sin(sp.RotationRadians);
-            double reach = sp.Size * 0.5 * (Math.Abs(cos) + Math.Abs(sin));
-            int left = Math.Max(0, (int)Math.Floor(sp.Cx - reach));
-            int top = Math.Max(0, (int)Math.Floor(sp.Cy - reach));
-            int right = Math.Min(canvas.Width, (int)Math.Ceiling(sp.Cx + reach));
-            int bottom = Math.Min(canvas.Height, (int)Math.Ceiling(sp.Cy + reach));
+            double cos = Math.Cos(angle);
+            double sin = Math.Sin(angle);
+            double reachX = (picture.Width * Math.Abs(cos) + picture.Height * Math.Abs(sin)) * 0.5 / scale;
+            double reachY = (picture.Width * Math.Abs(sin) + picture.Height * Math.Abs(cos)) * 0.5 / scale;
+            int left = Math.Max(0, (int)Math.Floor(cx - reachX));
+            int top = Math.Max(0, (int)Math.Floor(cy - reachY));
+            int right = Math.Min(canvas.Width, (int)Math.Ceiling(cx + reachX));
+            int bottom = Math.Min(canvas.Height, (int)Math.Ceiling(cy + reachY));
             if (left >= right || top >= bottom) return;
             canvas.MarkPainted(left, top, right, bottom);
 
             // Places in the picture are kept as whole numbers of 1/65536 pixel.
-            double scale = copy.Size / (double)sp.Size;
             cos *= scale;
             sin *= scale;
             int stepU = (int)Math.Round(cos * 65536.0);
             int stepV = (int)Math.Round(-sin * 65536.0);
-            int stride = copy.Size + 2;
-            int limit = (copy.Size + 1) << 16;
-            double middle = copy.Size * 0.5 + 0.5;
-            uint opacity = (uint)(sp.Alpha * 256.0f + 0.5f);
+            int stride = picture.Width + 2;
+            int limitU = (picture.Width + 1) << 16;
+            int limitV = (picture.Height + 1) << 16;
+            double middleU = picture.Width * 0.5 + 0.5;
+            double middleV = picture.Height * 0.5 + 0.5;
+            uint opacity = (uint)(alphaPart * 256.0 + 0.5);
 
-            fixed (int* pixels = copy.Pixels)
+            fixed (int* pixels = picture.Pixels)
             {
                 for (int y = top; y < bottom; y++)
                 {
-                    double dx = left + 0.5 - sp.Cx;
-                    double dy = y + 0.5 - sp.Cy;
-                    int u = (int)Math.Floor((middle + dx * cos + dy * sin) * 65536.0);
-                    int v = (int)Math.Floor((middle + dy * cos - dx * sin) * 65536.0);
+                    double dx = left + 0.5 - cx;
+                    double dy = y + 0.5 - cy;
+                    int u = (int)Math.Floor((middleU + dx * cos + dy * sin) * 65536.0);
+                    int v = (int)Math.Floor((middleV + dy * cos - dx * sin) * 65536.0);
                     int from = 0;
                     int to = right - left;
-                    KeepInside(u, stepU, limit, ref from, ref to);
-                    KeepInside(v, stepV, limit, ref from, ref to);
+                    KeepInside(u, stepU, limitU, ref from, ref to);
+                    KeepInside(v, stepV, limitV, ref from, ref to);
 
                     u += stepU * from;
                     v += stepV * from;

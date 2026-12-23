@@ -10,6 +10,7 @@ namespace FlyingCups
     sealed unsafe class Canvas : IDisposable
     {
         const uint Black = 0xFF000000;
+        const ulong TwoBlack = 0xFF000000FF000000;
 
         // The parts to copy are kept in tiles; this is what a tile's number says.
         const int TileSize = 32;
@@ -91,6 +92,45 @@ namespace FlyingCups
             {
                 for (int tx = left / TileSize; tx * TileSize < right; tx++)
                     tiles[ty * tilesAcross + tx] |= PaintedNow;
+            }
+        }
+
+        // Dims the rows of what was painted in this frame. Each row keeps its share of 256, and the shares
+        // repeat down the screen. A tile is dimmed once, however many cups overlap on it.
+        public void DimRows(int[] shares)
+        {
+            for (int ty = 0; ty < tilesDown; ty++)
+            {
+                int bottom = Math.Min(Height, (ty + 1) * TileSize);
+                for (int tx = 0; tx < tilesAcross; tx++)
+                {
+                    if ((tiles[ty * tilesAcross + tx] & PaintedNow) == 0) continue;
+                    int left = tx * TileSize;
+                    int right = Math.Min(Width, left + TileSize);
+                    for (int y = ty * TileSize; y < bottom; y++)
+                    {
+                        uint share = (uint)shares[y % shares.Length];
+                        if (share >= 256) continue;
+                        uint* row = Pixels + y * Width;
+                        int x = left;
+
+                        // Two pixels at a time, and at once past the many black ones
+                        for (; x + 1 < right; x += 2)
+                        {
+                            ulong two = *(ulong*)(row + x);
+                            if (two == TwoBlack) continue;
+                            ulong rb = (two & 0x00FF00FF00FF00FF) * share >> 8 & 0x00FF00FF00FF00FF;
+                            ulong g = (two >> 8 & 0x000000FF000000FF) * share & 0x0000FF000000FF00;
+                            *(ulong*)(row + x) = TwoBlack | rb | g;
+                        }
+                        if (x < right)
+                        {
+                            uint rb = (row[x] & 0xFF00FF) * share >> 8 & 0xFF00FF;
+                            uint g = (row[x] >> 8 & 0xFF) * share & 0xFF00;
+                            row[x] = Black | rb | g;
+                        }
+                    }
+                }
             }
         }
 

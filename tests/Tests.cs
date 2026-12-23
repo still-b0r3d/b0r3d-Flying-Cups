@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -31,7 +32,7 @@ namespace FlyingCups.Tests
                 Environment.Exit(3);
             };
 
-            Run("version: assembly carries version 1.0 and build stamp", TestVersionAndBuildInfo);
+            Run("version: assembly carries the version and build stamp", TestVersionAndBuildInfo);
             Run("resources: embedded cupfull.png, cup.ico, ruckus.jpg and circular Ruckus sprite load cleanly", TestEmbeddedResources);
 
             Run("cli: bare launch and /s /S -s launch fullscreen", TestCliFullscreen);
@@ -46,16 +47,30 @@ namespace FlyingCups.Tests
             Run("engine: Ruckus cameo stays off when disabled and spawns/flies/resets when enabled", TestEngineRuckusCameo);
             Run("engine: resize and live ApplySettings update counts and fov cleanly", TestEngineResizeAndApplySettings);
 
+            Run("engine: a 4K screen shows as many cups as a Full HD one", TestEngineBigScreens);
+            Run("engine: mixed colors give every cup one, and off means green", TestEngineMixedColors);
+            Run("big sky: one sky lies over all screens, and the flight goes towards the primary one", TestBigSkyLayout);
+            Run("big sky: the screens together show the same picture as the whole sky at once", TestBigSkyPicture);
+            Run("big sky: a cup flies off one screen and onto the next", TestBigSkyCupCrosses);
+            Run("big sky: all windows look into one sky, without it each has its own", TestFullscreenForms);
+
             Run("settings: defaults match specification", TestSettingsDefaults);
             Run("settings: INI serialize and parse round-trip preserves every field", TestSettingsRoundTrip);
             Run("settings: INI parser clamps out-of-range values and tolerates comments/casing/garbage", TestSettingsClampAndTolerantParse);
+            Run("settings: a file from version 1.0 keeps its values and has the new options off", TestSettingsFromVersion10);
             Run("settings: portable-first saves b0r3dFlyingCups.ini when exe folder is writable", TestSettingsPortableFirst);
             Run("settings: falls back to LocalAppData settings.ini when exe folder is read-only", TestSettingsReadOnlyFallback);
 
             Run("renderer: offscreen render draws stars, cups, and Ruckus cameo cleanly", TestRendererSmoke);
             Run("renderer: a window that only gets the changed parts shows the whole picture", TestRendererChangedParts);
+            Run("scan lines: every row keeps its share of the light, once, however many cups overlap", TestScanLines);
+            Run("clock: shows the time the way Windows does, or in 24 hours where its signs don't suffice", TestClockText);
+            Run("clock: its picture changes with the minute and shows the right dots", TestClockPicture);
+            Run("clock: it keeps moving, slowly, and never leaves the screen", TestClockDrift);
+            Run("colors: painted cups keep their shape and stay about as bright", TestCupColors);
             Run("speed: three big screens with 20 cups are drawn faster than GDI+ draws one big cup", TestDrawingSpeed);
             Run("ui: SettingsForm initializes controls, footer version/build stamp, and disposes cleanly", TestSettingsFormLayoutAndFooter);
+            Run("ui: the new options follow the settings, and the window fits a small screen", TestSettingsFormNewOptions);
             Run("preview: ScreensaverForm attaches as WS_CHILD to parent HWND and detects parent close", TestPreviewParentAttach);
 
             Console.WriteLine();
@@ -386,9 +401,249 @@ namespace FlyingCups.Tests
             Check(Math.Abs(engine.Fov - 672.0) < 0.001, "Resize did not update FOV");
         }
 
+        // How many cups can be seen on average: their middle is on the screen and they aren't too faint
+        static double CountSeenCups(int width, int height)
+        {
+            var engine = new StarfieldEngine(width, height, new Settings(), new Random(77));
+            var sprites = new List<ProjectedSprite>();
+            int seen = 0;
+            for (int second = 0; second < 1500; second++)
+            {
+                for (int i = 0; i < 20; i++)
+                    engine.Step(0.05);
+                engine.GetDepthSortedSprites(sprites);
+                foreach (ProjectedSprite sp in sprites)
+                {
+                    if (sp.Cx >= 0 && sp.Cx <= width && sp.Cy >= 0 && sp.Cy <= height && sp.Alpha > 0.1f) seen++;
+                }
+            }
+            return seen / 1500.0;
+        }
+
+        static void TestEngineBigScreens()
+        {
+            double fullHd = CountSeenCups(1920, 1080);
+            Check(fullHd > 2.5 && fullHd < 3.5, "Expected about 3 of 7 cups in view on 1920x1080, got " + fullHd);
+            foreach (Size size in new[] { new Size(2560, 1440), new Size(3440, 1440), new Size(3840, 2160) })
+            {
+                double seen = CountSeenCups(size.Width, size.Height);
+                Check(Math.Abs(seen - fullHd) < 0.35, size.Width + "x" + size.Height + " shows " + seen + " cups, Full HD " + fullHd);
+            }
+        }
+
+        static void TestEngineMixedColors()
+        {
+            var sprites = new List<ProjectedSprite>();
+            var engine = new StarfieldEngine(1280, 720, new Settings { CupCount = 12 }, new Random(4));
+            for (int i = 0; i < engine.Cups.Length; i++)
+            {
+                engine.Cups[i].X = 0;
+                engine.Cups[i].Y = 0;
+                engine.Cups[i].Z = 300 + i;
+            }
+            engine.GetDepthSortedSprites(sprites);
+            Check(sprites.Count == 12, "Expected all 12 cups in view");
+            foreach (ProjectedSprite sp in sprites)
+                Check(sp.Color == 0, "Without mixed colors every cup is green");
+
+            engine.ApplySettings(new Settings { CupCount = 12, MixedColors = true });
+            engine.GetDepthSortedSprites(sprites);
+            var count = new int[CupColors.Count];
+            foreach (ProjectedSprite sp in sprites)
+                count[sp.Color]++;
+            for (int i = 0; i < count.Length; i++)
+                Check(count[i] == 2, "Expected each color twice among 12 cups, color " + i + " came " + count[i] + " times");
+        }
+
+        // A 4K TV left of the primary monitor and a little higher, and a small monitor on its right
+        static readonly Rectangle[] ThreeMonitors =
+        {
+            new Rectangle(-1280, -300, 1280, 720),
+            new Rectangle(0, 0, 640, 360),
+            new Rectangle(640, 40, 500, 300)
+        };
+
+        static void TestBigSkyLayout()
+        {
+            var engine = new StarfieldEngine(ThreeMonitors, 1, new Settings { CupCount = 5, BigSky = true }, new Random(9));
+            Check(engine.Width == 2420 && engine.Height == 720, "Expected a sky of 2420x720, got " + engine.Width + "x" + engine.Height);
+            Check(engine.GetScreen(0) == new Rectangle(0, 0, 1280, 720), "First screen misplaced: " + engine.GetScreen(0));
+            Check(engine.GetScreen(1) == new Rectangle(1280, 300, 640, 360), "Primary screen misplaced: " + engine.GetScreen(1));
+            Check(engine.GetScreen(2) == new Rectangle(1920, 340, 500, 300), "Third screen misplaced: " + engine.GetScreen(2));
+            Check(Math.Abs(engine.Fov - StarfieldEngine.ComputeFov(640)) < 0.001, "The primary screen sets the perspective");
+            Check(engine.Stars.Length == StarfieldEngine.ComputeStarCount(1280, 720, 100) + StarfieldEngine.ComputeStarCount(640, 360, 100) + StarfieldEngine.ComputeStarCount(500, 300, 100),
+                "Every screen brings its own stars, got " + engine.Stars.Length);
+
+            // The first screen is four times as big as the primary one, the third about two thirds of it.
+            Check(engine.Cups.Length == 20 + 5 + 3, "Expected 28 cups, got " + engine.Cups.Length);
+
+            // What has no sideways position is exactly ahead: in the middle of the primary screen.
+            engine.Cups[0].X = 0;
+            engine.Cups[0].Y = 0;
+            engine.Cups[0].Z = 31;
+            var sprites = new List<ProjectedSprite>();
+            engine.GetDepthSortedSprites(sprites);
+            ProjectedSprite nearest = sprites[sprites.Count - 1];
+            Check(nearest.Cx == 1600f && nearest.Cy == 480f, "The flight goes to " + nearest.Cx + "," + nearest.Cy + " instead of 1600,480");
+
+            // Stars and cups come up everywhere, also far from the primary screen.
+            var stars = new List<ProjectedStar>();
+            var starsOn = new int[3];
+            var cupsOn = new int[3];
+            for (int n = 0; n < 4000; n++)
+            {
+                engine.Step(0.05);
+                if (n % 20 != 0) continue;
+                engine.GetVisibleStars(stars);
+                engine.GetDepthSortedSprites(sprites);
+                for (int i = 0; i < 3; i++)
+                {
+                    foreach (ProjectedStar s in stars)
+                        if (engine.GetScreen(i).Contains((int)s.Sx, (int)s.Sy)) starsOn[i]++;
+                    foreach (ProjectedSprite sp in sprites)
+                        if (engine.GetScreen(i).Contains((int)sp.Cx, (int)sp.Cy)) cupsOn[i]++;
+                }
+            }
+            for (int i = 0; i < 3; i++)
+                Check(starsOn[i] > 200 * 30 && cupsOn[i] > 200 * 0.8, "Screen " + i + " is too empty: " + starsOn[i] / 200.0 + " stars and " + cupsOn[i] / 200.0 + " cups on average");
+        }
+
+        static int[] Draw(StarfieldRenderer renderer, StarfieldEngine engine, Rectangle screen, bool clock)
+        {
+            renderer.Draw(engine, screen, clock);
+            var pixels = new int[screen.Width * screen.Height];
+            using (var bmp = new Bitmap(screen.Width, screen.Height, PixelFormat.Format32bppRgb))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                    renderer.CopyTo(g);
+                BitmapData data = bmp.LockBits(new Rectangle(0, 0, screen.Width, screen.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
+                bmp.UnlockBits(data);
+            }
+            return pixels;
+        }
+
+        static int Difference(int one, int other)
+        {
+            int most = 0;
+            for (int shift = 0; shift < 24; shift += 8)
+                most = Math.Max(most, Math.Abs((one >> shift & 255) - (other >> shift & 255)));
+            return most;
+        }
+
+        static void TestBigSkyPicture()
+        {
+            var settings = new Settings { CupCount = 9, StarDensity = 200, MixedColors = true, RuckusCameo = true, BigSky = true };
+            var engine = new StarfieldEngine(ThreeMonitors, 1, settings, new Random(15));
+            engine.TriggerRuckusCameoNow();
+            using (var whole = new StarfieldRenderer())
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    Rectangle screen = engine.GetScreen(i);
+                    using (var part = new StarfieldRenderer())
+                    {
+                        for (int n = 0; n < 12; n++)
+                        {
+                            engine.Step(0.05);
+                            int[] all = Draw(whole, engine, new Rectangle(0, 0, engine.Width, engine.Height), false);
+                            int[] own = Draw(part, engine, screen, false);
+                            int lit = 0;
+                            for (int p = 0; p < own.Length; p++)
+                            {
+                                int x = p % screen.Width;
+                                int y = p / screen.Width;
+                                int there = all[(screen.Y + y) * engine.Width + screen.X + x];
+                                if ((own[p] & 0xFFFFFF) != 0) lit++;
+
+                                // Rounding may differ a little, since the places are counted from another corner.
+                                if (Difference(own[p], there) > 4)
+                                    throw new Exception("Screen " + i + " shows something else at " + x + "," + y + ": " + (own[p] & 0xFFFFFF).ToString("x6") + " instead of " + (there & 0xFFFFFF).ToString("x6"));
+                            }
+                            Check(lit > 100, "Screen " + i + " is empty");
+                        }
+                    }
+                }
+            }
+        }
+
+        static void TestBigSkyCupCrosses()
+        {
+            var engine = new StarfieldEngine(ThreeMonitors, 1, new Settings { CupCount = 1, StarDensity = 0, BigSky = true }, new Random(2));
+            for (int i = 1; i < engine.Cups.Length; i++)
+            {
+                engine.Cups[i].X = 1e6;
+                engine.Cups[i].Speed = 0;
+            }
+            FlyingSprite cup = engine.Cups[0];
+            cup.X = -500;
+            cup.Y = 0;
+            cup.Z = 1000;
+            cup.Speed = 150;
+
+            Rectangle left = engine.GetScreen(0);
+            Rectangle primary = engine.GetScreen(1);
+            bool onlyPrimary = false;
+            bool onBoth = false;
+            bool onlyLeft = false;
+            using (var leftRenderer = new StarfieldRenderer())
+            using (var primaryRenderer = new StarfieldRenderer())
+            {
+                while (cup.Z > 100)
+                {
+                    engine.Step(0.05);
+                    bool l = Array.Exists(Draw(leftRenderer, engine, left, false), p => (p & 0xFFFFFF) != 0);
+                    bool m = Array.Exists(Draw(primaryRenderer, engine, primary, false), p => (p & 0xFFFFFF) != 0);
+                    if (m && !l) { onlyPrimary = true; Check(!onBoth && !onlyLeft, "The cup came back"); }
+                    if (m && l) { onBoth = true; Check(onlyPrimary && !onlyLeft, "The cup jumped"); }
+                    if (l && !m) { onlyLeft = true; Check(onBoth, "The cup was never on both screens at once"); }
+                }
+            }
+            Check(onlyLeft, "The cup never got to the screen on the left");
+        }
+
+        static void TestFullscreenForms()
+        {
+            // The windows are only made here, never shown.
+            var settings = new Settings { BigSky = true, Clock = ClockPlace.PrimaryMonitor };
+            ScreensaverForm[] forms = Program.CreateForms(ThreeMonitors, 1, settings, delegate { }, Point.Empty);
+            try
+            {
+                Check(forms.Length == 3, "Expected a window for each monitor");
+                for (int i = 0; i < 3; i++)
+                {
+                    Check(forms[i].Bounds == ThreeMonitors[i], "Window " + i + " isn't on its monitor: " + forms[i].Bounds);
+                    Check(forms[i].Flight == forms[0].Flight, "Window " + i + " has a sky of its own");
+                    Check(forms[i].View == forms[0].Flight.Engine.GetScreen(i), "Window " + i + " shows the wrong part: " + forms[i].View);
+                    Check(forms[i].ShowsClock == (i == 1), "The clock belongs on the primary monitor only");
+                }
+                Check(forms[0].Flight.Engine.Width == 2420, "Making the windows changed the size of the sky");
+            }
+            finally { foreach (ScreensaverForm form in forms) form.Dispose(); }
+
+            settings = new Settings { BigSky = false, Clock = ClockPlace.AllMonitors };
+            forms = Program.CreateForms(ThreeMonitors, 1, settings, delegate { }, Point.Empty);
+            try
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    Check(i == 0 || forms[i].Flight != forms[0].Flight, "Two windows share a sky");
+                    Check(forms[i].View == new Rectangle(Point.Empty, ThreeMonitors[i].Size), "Window " + i + " doesn't show all of its sky");
+                    Check(forms[i].ShowsClock, "The clock is missing on window " + i);
+                }
+            }
+            finally { foreach (ScreensaverForm form in forms) form.Dispose(); }
+
+            // One monitor: there's nothing to join.
+            forms = Program.CreateForms(new[] { ThreeMonitors[0] }, 0, new Settings { BigSky = true }, delegate { }, Point.Empty);
+            Check(forms[0].Flight.Engine.Cups.Length == 7 && !forms[0].ShowsClock, "A single monitor got the wrong sky");
+            forms[0].Dispose();
+        }
+
         static void TestSettingsDefaults()
         {
             var s = new Settings();
+            Check(!s.MixedColors && s.Clock == ClockPlace.Off && !s.ScanLines && !s.BigSky, "The options that are new in 1.1 should be off");
             Check(s.CupCount == 7, "Default CupCount should be 7");
             Check(s.Speed == 100, "Default Speed should be 100");
             Check(s.StarDensity == 100, "Default StarDensity should be 100");
@@ -408,9 +663,20 @@ namespace FlyingCups.Tests
             orig.SpinCups = false;
             orig.MultiMonitor = MultiMonitorMode.PrimaryOnly;
             orig.RuckusCameo = true;
+            orig.MixedColors = true;
+            orig.Clock = ClockPlace.AllMonitors;
+            orig.ScanLines = true;
+            orig.BigSky = true;
 
             string ini = orig.Serialize();
             Settings loaded = Settings.Parse(ini);
+            Check(loaded.MixedColors && loaded.Clock == ClockPlace.AllMonitors && loaded.ScanLines && loaded.BigSky, "The new options' round-trip failed");
+            Settings copy = loaded.Clone();
+            Check(copy.MixedColors && copy.Clock == ClockPlace.AllMonitors && copy.ScanLines && copy.BigSky, "Clone lost a new option");
+            copy.ResetDefaults();
+            Check(copy.Serialize() == new Settings().Serialize(), "ResetDefaults left something behind");
+            orig.Clock = ClockPlace.PrimaryMonitor;
+            Check(Settings.Parse(orig.Serialize()).Clock == ClockPlace.PrimaryMonitor, "The clock's place didn't round-trip");
 
             Check(loaded.CupCount == 14, "CupCount round-trip failed");
             Check(loaded.Speed == 175, "Speed round-trip failed");
@@ -434,6 +700,10 @@ namespace FlyingCups.Tests
                 "SpinCups = yes\r\n" +
                 "MultiMonitor = primary_only\r\n" +
                 "RuckusCameo = 1\r\n" +
+                "MixedColors = on\r\n" +
+                "Clock = primary\r\n" +
+                "ScanLines = YES\r\n" +
+                "BigSky = 1\r\n" +
                 "GarbageLineWithoutEquals\r\n";
 
             Settings high = Settings.Parse(rawHigh);
@@ -444,6 +714,7 @@ namespace FlyingCups.Tests
             Check(high.SpinCups, "SpinCups=yes failed");
             Check(high.MultiMonitor == MultiMonitorMode.PrimaryOnly, "MultiMonitor=primary_only failed");
             Check(high.RuckusCameo, "RuckusCameo=1 failed");
+            Check(high.MixedColors && high.Clock == ClockPlace.PrimaryMonitor && high.ScanLines && high.BigSky, "Other spellings of the new options failed");
 
             string rawLow =
                 "cup_count=-10\n" +
@@ -452,7 +723,11 @@ namespace FlyingCups.Tests
                 "cup_size=5\n" +
                 "spin_cups=off\n" +
                 "multi_monitor=invalid_value\n" +
-                "ruckus_cameo=not_a_bool\n";
+                "ruckus_cameo=not_a_bool\n" +
+                "mixed_colors=maybe\n" +
+                "clock=7\n" +
+                "scan_lines=\n" +
+                "big_sky=2\n";
 
             Settings low = Settings.Parse(rawLow);
             Check(low.CupCount == Settings.MinCupCount, "CupCount low clamp failed");
@@ -462,6 +737,16 @@ namespace FlyingCups.Tests
             Check(!low.SpinCups, "SpinCups=off failed");
             Check(low.MultiMonitor == Settings.DefaultMultiMonitor, "Invalid MultiMonitor should keep default");
             Check(low.RuckusCameo == Settings.DefaultRuckusCameo, "Invalid RuckusCameo should keep default");
+            Check(!low.MixedColors && low.Clock == ClockPlace.Off && !low.ScanLines && !low.BigSky, "Invalid new options should stay off");
+            Check(Settings.Parse("clock=on").Clock == ClockPlace.PrimaryMonitor && Settings.Parse("clock=all").Clock == ClockPlace.AllMonitors, "Short words for the clock failed");
+            Check(new Settings { Clock = (ClockPlace)9 }.Clone().Clock == ClockPlace.Off, "An unknown place for the clock should be off");
+        }
+
+        static void TestSettingsFromVersion10()
+        {
+            Settings s = Settings.Parse("# b0r3d Flying Cups settings\r\ncup_count=12\r\nspeed=100\r\nstar_density=100\r\ncup_size=100\r\nspin_cups=true\r\nmulti_monitor=All\r\nruckus_cameo=true\r\n");
+            Check(s.CupCount == 12 && s.RuckusCameo && s.SpinCups, "A value got lost");
+            Check(!s.MixedColors && s.Clock == ClockPlace.Off && !s.ScanLines && !s.BigSky, "A new option came on by itself");
         }
 
         static void TestSettingsPortableFirst()
@@ -576,9 +861,15 @@ namespace FlyingCups.Tests
 
         static void TestRendererChangedParts()
         {
+            CheckChangedParts(new Settings { CupCount = 12, RuckusCameo = true });
+            CheckChangedParts(new Settings { CupCount = 12, RuckusCameo = true, StarDensity = 200, Speed = 250, MixedColors = true, Clock = ClockPlace.PrimaryMonitor, ScanLines = true });
+        }
+
+        static void CheckChangedParts(Settings settings)
+        {
             const int Width = 900;
             const int Height = 500;
-            var engine = new StarfieldEngine(Width, Height, new Settings { CupCount = 12, RuckusCameo = true }, new Random(31));
+            var engine = new StarfieldEngine(Width, Height, settings, new Random(31));
             engine.TriggerRuckusCameoNow();
 
             // Something else than black, so the first frame has to cover all of it
@@ -618,6 +909,154 @@ namespace FlyingCups.Tests
                             throw new Exception("Frame " + n + " changed pixel " + i % Width + "," + i / Width + " without saying so");
                     }
                 }
+            }
+        }
+
+        static void TestScanLines()
+        {
+            Check(StarfieldRenderer.GetScanLines(112).Length == 2 && StarfieldRenderer.GetScanLines(768).Length == 2 &&
+                  StarfieldRenderer.GetScanLines(1080).Length == 3 && StarfieldRenderer.GetScanLines(2160).Length == 6, "About 360 lines, but never thinner than two pixels");
+            foreach (int height in new[] { 112, 1080, 1440, 2160 })
+            {
+                int[] shares = StarfieldRenderer.GetScanLines(height);
+                int most = 0;
+                int least = 256;
+                foreach (int share in shares)
+                {
+                    most = Math.Max(most, share);
+                    least = Math.Min(least, share);
+                }
+                Check(most > 215 && most <= 256 && least < 130 && least > 90, "Lines on a screen " + height + " high go from " + least + " to " + most);
+            }
+
+            // Many big cups on top of each other, once without the lines and once with them
+            var settings = new Settings { CupCount = 20, CupSize = 180, RuckusCameo = true };
+            var engine = new StarfieldEngine(1601, 1080, settings, new Random(6));
+            engine.TriggerRuckusCameoNow();
+            for (int i = 0; i < 100; i++) engine.Step(0.05);
+            int[] rows = StarfieldRenderer.GetScanLines(1080);
+            using (var renderer = new StarfieldRenderer())
+            {
+                int[] plain = Draw(renderer, engine, engine.GetScreen(0), false);
+                settings.ScanLines = true;
+                engine.ApplySettings(settings);
+                int[] lines = Draw(renderer, engine, engine.GetScreen(0), false);
+                int lit = 0;
+                for (int i = 0; i < plain.Length; i++)
+                {
+                    int share = rows[i / 1601 % rows.Length];
+                    for (int shift = 0; shift < 24; shift += 8)
+                    {
+                        int before = plain[i] >> shift & 255;
+                        if (before > 0) lit++;
+                        if ((lines[i] >> shift & 255) != before * share >> 8)
+                            throw new Exception("Pixel " + i % 1601 + "," + i / 1601 + " went from " + before + " to " + (lines[i] >> shift & 255) + " in a row that keeps " + share + " of 256");
+                    }
+                }
+                Check(lit > 100000, "Expected a picture full of cups, got " + lit + " lit values");
+            }
+        }
+
+        static void TestClockText()
+        {
+            var evening = new DateTime(2026, 12, 22, 18, 5, 59);
+            var midnight = new DateTime(2026, 12, 22, 0, 0, 0);
+            string[,] want =
+            {
+                { "en-US", "6:05 PM", "12:00 AM" }, { "en-GB", "18:05", "00:00" }, { "de-DE", "18:05", "00:00" },
+                { "en-AU", "6:05 PM", "12:00 AM" }, { "ja-JP", "18:05", "0:00" }, { "ko-KR", "18:05", "00:00" },
+                { "ar-SA", "18:05", "00:00" }, { "fi-FI", "18:05", "00:00" }, { "fr-CA", "18:05", "00:00" }
+            };
+            for (int i = 0; i < want.GetLength(0); i++)
+            {
+                var culture = new CultureInfo(want[i, 0], false);
+                string text = ClockFace.GetText(evening, culture);
+                Check(text == want[i, 1], want[i, 0] + " shows " + text + " instead of " + want[i, 1]);
+                text = ClockFace.GetText(midnight, culture);
+                Check(text == want[i, 2], want[i, 0] + " shows " + text + " at midnight instead of " + want[i, 2]);
+            }
+
+            // A pattern of one's own from the Windows settings, with signs the clock doesn't have
+            var own = (CultureInfo)new CultureInfo("en-US", false).Clone();
+            own.DateTimeFormat.ShortTimePattern = "HH-mm";
+            Check(ClockFace.GetText(evening, own) == "18:05", "Unknown signs should give the 24 hour time");
+        }
+
+        static void TestClockPicture()
+        {
+            CultureInfo before = System.Threading.Thread.CurrentThread.CurrentCulture;
+            System.Threading.Thread.CurrentThread.CurrentCulture = new CultureInfo("en-GB", false);
+            try
+            {
+                var clock = new ClockFace();
+                Picture picture = clock.For(new DateTime(2026, 12, 22, 17, 41, 3), 4);
+                Check(clock.For(new DateTime(2026, 12, 22, 17, 41, 58), 4) == picture, "The same minute should keep its picture");
+                Check(clock.For(new DateTime(2026, 12, 22, 17, 42, 0), 4) != picture, "The next minute needs a new picture");
+
+                // 17:41 is four digits of 5 dots and a colon of 1, with a gap of 1 between them.
+                Check(picture.Width == (4 * 5 + 1 + 4) * 4 && picture.Height == 7 * 4, "Unexpected size " + picture.Width + "x" + picture.Height);
+                string[] seven = { "11111", "00001", "00010", "00100", "01000", "01000", "01000" };
+                for (int y = 0; y < 7; y++)
+                {
+                    for (int x = 0; x < 5; x++)
+                    {
+                        // The second digit starts after 6 dots; the clear border is 1 pixel, and this is a dot's middle.
+                        int pixel = picture.Pixels[(1 + y * 4 + 2) * (picture.Width + 2) + 1 + (6 + x) * 4 + 2];
+                        Check((pixel != 0) == (seven[y][x] == '1'), "The 7 is wrong at " + x + "," + y);
+                    }
+                }
+                for (int x = 0; x < picture.Width + 2; x++)
+                    Check(picture.Pixels[x] == 0 && picture.Pixels[picture.Pixels.Length - 1 - x] == 0, "The border isn't clear");
+            }
+            finally { System.Threading.Thread.CurrentThread.CurrentCulture = before; }
+        }
+
+        static void TestClockDrift()
+        {
+            foreach (int room in new[] { 112, 1080, 3840 })
+            {
+                int size = room / 6;
+                int margin = room / 30;
+                double low = room;
+                double high = 0;
+                double last = StarfieldRenderer.Drift(0, room, size, margin);
+                for (int second = 1; second <= 610; second++)
+                {
+                    double at = StarfieldRenderer.Drift(second / 610.0, room, size, margin);
+                    Check(at - size * 0.5 >= margin - 0.001 && at + size * 0.5 <= room - margin + 0.001, "The clock leaves a screen " + room + " wide");
+                    Check(Math.Abs(at - last) < room * 0.006, "The clock races");
+                    low = Math.Min(low, at);
+                    high = Math.Max(high, at);
+                    last = at;
+                }
+                Check(high - low > room * 0.7, "The clock hardly moves on a screen " + room + " wide");
+            }
+            Check(StarfieldRenderer.Drift(0.25, 100, 200, 10) == 50, "A clock that's too big for the screen should stay in the middle");
+        }
+
+        static void TestCupColors()
+        {
+            Picture green = Resources.GetCupPicture(0).For(200);
+            for (int color = 0; color < CupColors.Count; color++)
+            {
+                Picture cup = Resources.GetCupPicture(color).For(200);
+                Check(cup.Width == green.Width && cup.Height == green.Height, "Color " + color + " has another size");
+                double light = 0;
+                double greenLight = 0;
+                int different = 0;
+                for (int i = 0; i < cup.Pixels.Length; i++)
+                {
+                    int p = cup.Pixels[i];
+                    int q = green.Pixels[i];
+                    int alpha = p >> 24 & 255;
+                    Check(alpha == (q >> 24 & 255), "Color " + color + " changed the cup's shape");
+                    Check((p >> 16 & 255) <= alpha && (p >> 8 & 255) <= alpha && (p & 255) <= alpha, "Color " + color + " is brighter than its alpha allows");
+                    light += 0.213 * (p >> 16 & 255) + 0.715 * (p >> 8 & 255) + 0.072 * (p & 255);
+                    greenLight += 0.213 * (q >> 16 & 255) + 0.715 * (q >> 8 & 255) + 0.072 * (q & 255);
+                    if (Difference(p, q) > 12) different++;
+                }
+                Check(Math.Abs(light / greenLight - 1) < 0.12, "Color " + color + " has " + light / greenLight + " times the green cup's light");
+                Check(color == 0 ? different == 0 : different > cup.Pixels.Length / 4, "Color " + color + " differs in " + different + " pixels");
             }
         }
 
@@ -704,6 +1143,44 @@ namespace FlyingCups.Tests
             }
         }
 
+        static void TestSettingsFormNewOptions()
+        {
+            var initial = new Settings { MixedColors = true, Clock = ClockPlace.AllMonitors, ScanLines = true, BigSky = true };
+            using (var form = new SettingsForm(initial))
+            {
+                form.CreateControl();
+                form.PerformLayout();
+                Settings result = form.ResultSettings;
+                Check(result.MixedColors && result.Clock == ClockPlace.AllMonitors && result.ScanLines && result.BigSky, "The window lost a new option");
+
+                ComboBox monitors = FindControl<ComboBox>(form, c => c.Items.Count == 2);
+                ComboBox clock = FindControl<ComboBox>(form, c => c.Items.Count == 3);
+                CheckBox bigSky = FindControl<CheckBox>(form, c => c.Text.Contains("big sky"));
+                CheckBox lines = FindControl<CheckBox>(form, c => c.Text.StartsWith("Scan lines"));
+                CheckBox colors = FindControl<CheckBox>(form, c => c.Text.Contains("mixed colors"));
+                Check(bigSky.Text.EndsWith("(beta)"), "The big sky should be marked as a beta");
+                Check(bigSky.Checked && lines.Checked && colors.Checked && clock.SelectedIndex == 2, "The controls don't show the settings");
+
+                monitors.SelectedIndex = 1;
+                Check(!bigSky.Enabled && form.ResultSettings.BigSky, "With one monitor the big sky should be out of reach, but not forgotten");
+                monitors.SelectedIndex = 0;
+                Check(bigSky.Enabled, "The big sky should be back with all monitors");
+                clock.SelectedIndex = 1;
+                lines.Checked = colors.Checked = bigSky.Checked = false;
+                result = form.ResultSettings;
+                Check(result.Clock == ClockPlace.PrimaryMonitor && !result.ScanLines && !result.MixedColors && !result.BigSky, "A change in the window didn't arrive");
+
+                int tall = form.Height;
+                form.ShrinkToFit(tall);
+                Check(form.Height == tall, "A window that fits should stay as it is");
+                form.ShrinkToFit(tall - 90);
+                Check(form.Height <= tall - 90, "The window is still " + form.Height + " high, " + (tall - 90) + " was the room");
+                Check(FindPreviewPanel(form).Height > 40, "Nothing is left of the preview");
+                Button ok = FindControl<Button>(form, b => b.Text == "OK");
+                Check(form.PointToClient(ok.PointToScreen(new Point(0, ok.Height))).Y < form.ClientSize.Height, "The buttons don't fit");
+            }
+        }
+
         static Panel FindPreviewPanel(Control root)
         {
             if (root is Panel && !(root is TableLayoutPanel) && root.BackColor == Color.Black)
@@ -716,12 +1193,12 @@ namespace FlyingCups.Tests
             return null;
         }
 
-        static T FindControl<T>(Control root) where T : Control
+        static T FindControl<T>(Control root, Predicate<T> wanted = null) where T : Control
         {
-            if (root is T) return (T)root;
+            if (root is T && (wanted == null || wanted((T)root))) return (T)root;
             for (int i = 0; i < root.Controls.Count; i++)
             {
-                T found = FindControl<T>(root.Controls[i]);
+                T found = FindControl(root.Controls[i], wanted);
                 if (found != null) return found;
             }
             return null;

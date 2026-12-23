@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -15,34 +14,32 @@ namespace FlyingCups
         readonly Rectangle targetBounds;
         readonly Action requestExit;
         readonly Point initialMousePos;
-        readonly StarfieldEngine engine;
-        readonly StarfieldRenderer renderer;
-        readonly Timer frameTimer;
-        readonly Stopwatch frameClock;
-        long lastTicks;
+        readonly Flight flight;
+        readonly bool sharedSky;
+        readonly bool showClock;
+        readonly StarfieldRenderer renderer = new StarfieldRenderer();
 
-        // Fullscreen monitor constructor
-        public ScreensaverForm(Rectangle bounds, Settings settings, Action requestExit, Point initialMousePos)
+        // The part of the sky this window shows
+        Rectangle view;
+
+        // Fullscreen constructor, for one monitor. The view is the part of the flight's sky it shows, and
+        // sharedSky says that other monitors show the rest of it.
+        public ScreensaverForm(Rectangle bounds, Flight flight, Rectangle view, bool sharedSky, bool showClock, Action requestExit, Point initialMousePos)
         {
             this.previewMode = false;
             this.previewParentHandle = IntPtr.Zero;
             this.targetBounds = bounds;
             this.requestExit = requestExit;
             this.initialMousePos = initialMousePos;
+            this.flight = flight;
+            this.view = view;
+            this.sharedSky = sharedSky;
+            this.showClock = showClock;
 
             ConfigureCommonStyles();
             StartPosition = FormStartPosition.Manual;
             Bounds = bounds;
             TopMost = true;
-
-            this.engine = new StarfieldEngine(Math.Max(1, bounds.Width), Math.Max(1, bounds.Height), settings);
-            this.renderer = new StarfieldRenderer();
-            this.frameClock = Stopwatch.StartNew();
-            this.lastTicks = frameClock.ElapsedTicks;
-
-            this.frameTimer = new Timer();
-            this.frameTimer.Interval = StarfieldRenderer.FrameInterval;
-            this.frameTimer.Tick += OnFrameTick;
         }
 
         // Embedded Windows Screen Saver Settings preview (/p <HWND>) constructor
@@ -53,21 +50,20 @@ namespace FlyingCups
             this.targetBounds = new Rectangle(0, 0, 152, 112);
             this.requestExit = null;
             this.initialMousePos = Point.Empty;
+            this.flight = new Flight(new StarfieldEngine(targetBounds.Width, targetBounds.Height, settings));
+            this.view = flight.Engine.GetScreen(0);
+            this.sharedSky = false;
+            this.showClock = settings.Clock != ClockPlace.Off;
 
             ConfigureCommonStyles();
             StartPosition = FormStartPosition.Manual;
             TopMost = false;
             Bounds = targetBounds;
-
-            this.engine = new StarfieldEngine(targetBounds.Width, targetBounds.Height, settings);
-            this.renderer = new StarfieldRenderer();
-            this.frameClock = Stopwatch.StartNew();
-            this.lastTicks = frameClock.ElapsedTicks;
-
-            this.frameTimer = new Timer();
-            this.frameTimer.Interval = StarfieldRenderer.FrameInterval;
-            this.frameTimer.Tick += OnFrameTick;
         }
+
+        internal Flight Flight { get { return flight; } }
+        internal Rectangle View { get { return view; } }
+        internal bool ShowsClock { get { return showClock; } }
 
         void ConfigureCommonStyles()
         {
@@ -102,12 +98,12 @@ namespace FlyingCups
             else
             {
                 Bounds = targetBounds;
-                engine.Resize(ClientSize.Width, ClientSize.Height);
+                FitView();
             }
 
             ShowNextFrame();
-            lastTicks = frameClock.ElapsedTicks;
-            frameTimer.Start();
+            flight.Moved += OnSkyMoved;
+            flight.Start();
         }
 
         bool AttachToPreviewParent()
@@ -135,35 +131,36 @@ namespace FlyingCups
             if (Location.X != 0 || Location.Y != 0 || ClientSize.Width != w || ClientSize.Height != h)
             {
                 NativeMethods.MoveWindow(Handle, 0, 0, w, h, true);
-                engine.Resize(w, h);
+                FitView();
             }
         }
 
-        void OnFrameTick(object sender, EventArgs e)
+        // The view is as big as the window. A sky that only this window shows is, too.
+        void FitView()
+        {
+            if (flight == null || ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
+            view.Size = ClientSize;
+            if (!sharedSky) flight.Engine.Resize(view.Width, view.Height);
+        }
+
+        void OnSkyMoved()
         {
             if (previewMode)
             {
                 if (!NativeMethods.IsWindow(previewParentHandle))
                 {
-                    frameTimer.Stop();
                     Close();
                     return;
                 }
                 SyncPreviewBounds();
             }
-
-            long now = frameClock.ElapsedTicks;
-            double dt = (double)(now - lastTicks) / Stopwatch.Frequency;
-            lastTicks = now;
-
-            engine.Step(dt);
             ShowNextFrame();
         }
 
         // Draws the frame in memory and asks Windows to paint the parts of the window it changed.
         void ShowNextFrame()
         {
-            renderer.Draw(engine);
+            renderer.Draw(flight.Engine, view, showClock);
             IntPtr changed = renderer.CreateChangedRegion();
             NativeMethods.InvalidateRgn(Handle, changed, false);
             NativeMethods.DeleteObject(changed);
@@ -172,10 +169,7 @@ namespace FlyingCups
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            if (engine != null && ClientSize.Width > 0 && ClientSize.Height > 0)
-            {
-                engine.Resize(ClientSize.Width, ClientSize.Height);
-            }
+            FitView();
         }
 
         protected override void OnPaintBackground(PaintEventArgs e)
@@ -243,15 +237,9 @@ namespace FlyingCups
         {
             if (disposing)
             {
-                if (frameTimer != null)
-                {
-                    frameTimer.Stop();
-                    frameTimer.Dispose();
-                }
-                if (renderer != null)
-                {
-                    renderer.Dispose();
-                }
+                flight.Moved -= OnSkyMoved;
+                flight.Dispose();
+                renderer.Dispose();
             }
             base.Dispose(disposing);
         }

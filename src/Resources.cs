@@ -29,34 +29,35 @@ namespace FlyingCups
             return LoadDetachedBitmap(RuckusResourceName);
         }
 
-        // The two pictures in their ready-made sizes, made once and shared by all screens
-        static SizedPicture cupPicture;
+        // The pictures in their ready-made sizes, made once and shared by all screens
+        static readonly SizedPicture[] cupPictures = new SizedPicture[CupColors.Count];
         static SizedPicture ruckusPicture;
 
-        public static SizedPicture CupPicture
+        public static SizedPicture GetCupPicture(int color)
         {
-            get
+            if (cupPictures[color] == null)
             {
-                if (cupPicture == null)
+                if (color > 0)
+                {
+                    cupPictures[color] = new SizedPicture(GetCupPicture(0), color);
+                }
+                else
                 {
                     using (Bitmap cup = LoadCupBitmap())
-                        if (cup != null) cupPicture = new SizedPicture(cup);
+                        cupPictures[0] = new SizedPicture(cup);
                 }
-                return cupPicture;
             }
+            return cupPictures[color];
         }
 
-        public static SizedPicture RuckusPicture
+        public static SizedPicture GetRuckusPicture()
         {
-            get
+            if (ruckusPicture == null)
             {
-                if (ruckusPicture == null)
-                {
-                    using (Bitmap ruckus = LoadRuckusSprite(384))
-                        if (ruckus != null) ruckusPicture = new SizedPicture(ruckus);
-                }
-                return ruckusPicture;
+                using (Bitmap ruckus = LoadRuckusSprite(384))
+                    ruckusPicture = new SizedPicture(ruckus);
             }
+            return ruckusPicture;
         }
 
         public static Icon LoadAppIcon()

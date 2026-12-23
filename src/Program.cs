@@ -21,7 +21,7 @@ namespace FlyingCups
 
     public static class Program
     {
-        public const string Version = "1.0";
+        public const string Version = "1.1";
 
         [STAThread]
         public static int Main(string[] args)
@@ -154,10 +154,36 @@ namespace FlyingCups
             if (screens == null || screens.Length == 0)
                 screens = new[] { Screen.PrimaryScreen };
 
-            using (var context = new FullscreenSessionContext(screens, settings))
+            var monitors = new Rectangle[screens.Length];
+            int primary = 0;
+            for (int i = 0; i < screens.Length; i++)
+            {
+                monitors[i] = screens[i].Bounds;
+                if (screens[i].Primary) primary = i;
+            }
+
+            using (var context = new FullscreenSessionContext(monitors, primary, settings))
             {
                 Application.Run(context);
             }
+        }
+
+        // One window for each monitor. Each has a sky of its own, or they all look into the same one.
+        internal static ScreensaverForm[] CreateForms(Rectangle[] monitors, int primary, Settings settings, Action requestExit, Point initialMouse)
+        {
+            bool sharedSky = settings.BigSky && monitors.Length > 1;
+            Flight flight = sharedSky ? new Flight(new StarfieldEngine(monitors, primary, settings, null)) : null;
+            var forms = new ScreensaverForm[monitors.Length];
+            for (int i = 0; i < monitors.Length; i++)
+            {
+                if (!sharedSky)
+                    flight = new Flight(new StarfieldEngine(monitors[i].Width, monitors[i].Height, settings));
+                Rectangle view = flight.Engine.GetScreen(sharedSky ? i : 0);
+                bool showClock = settings.Clock == ClockPlace.AllMonitors ||
+                    settings.Clock == ClockPlace.PrimaryMonitor && i == primary;
+                forms[i] = new ScreensaverForm(monitors[i], flight, view, sharedSky, showClock, requestExit, initialMouse);
+            }
+            return forms;
         }
 
         // Coordinates fullscreen forms across all connected monitors so any input on any
@@ -168,7 +194,7 @@ namespace FlyingCups
             bool cursorHidden;
             bool exiting;
 
-            public FullscreenSessionContext(Screen[] screens, Settings settings)
+            public FullscreenSessionContext(Rectangle[] monitors, int primary, Settings settings)
             {
                 Point initialMouse = Cursor.Position;
 
@@ -177,24 +203,13 @@ namespace FlyingCups
 
                 try
                 {
-                    ScreensaverForm primaryForm = null;
-                    for (int i = 0; i < screens.Length; i++)
-                    {
-                        Screen scr = screens[i];
-                        var form = new ScreensaverForm(scr.Bounds, settings, RequestExit, initialMouse);
-                        form.FormClosed += OnAnyFormClosed;
-                        forms.Add(form);
-                        if (scr.Primary || primaryForm == null)
-                            primaryForm = form;
-                    }
-
+                    forms.AddRange(CreateForms(monitors, primary, settings, RequestExit, initialMouse));
                     for (int i = 0; i < forms.Count; i++)
                     {
+                        forms[i].FormClosed += OnAnyFormClosed;
                         forms[i].Show();
                     }
-
-                    if (primaryForm != null)
-                        primaryForm.Activate();
+                    forms[primary].Activate();
                 }
                 catch
                 {

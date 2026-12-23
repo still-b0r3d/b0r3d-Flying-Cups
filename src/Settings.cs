@@ -12,6 +12,13 @@ namespace FlyingCups
         PrimaryOnly
     }
 
+    public enum ClockPlace
+    {
+        Off,
+        PrimaryMonitor,
+        AllMonitors
+    }
+
     // Portable-first plain-text INI settings.
     // Prefers b0r3dFlyingCups.ini beside the .scr when writable, and automatically
     // falls back to %LOCALAPPDATA%\b0r3d\FlyingCups\settings.ini in read-only locations.
@@ -39,6 +46,10 @@ namespace FlyingCups
         public const bool DefaultSpinCups = true;
         public const MultiMonitorMode DefaultMultiMonitor = MultiMonitorMode.All;
         public const bool DefaultRuckusCameo = false;
+        public const bool DefaultMixedColors = false;
+        public const ClockPlace DefaultClock = ClockPlace.Off;
+        public const bool DefaultScanLines = false;
+        public const bool DefaultBigSky = false;
 
         // Optional overrides for unit tests so tests never touch user AppData.
         public static string PortableDirOverride;
@@ -52,6 +63,10 @@ namespace FlyingCups
         public bool SpinCups = DefaultSpinCups;
         public MultiMonitorMode MultiMonitor = DefaultMultiMonitor;
         public bool RuckusCameo = DefaultRuckusCameo;
+        public bool MixedColors = DefaultMixedColors;
+        public ClockPlace Clock = DefaultClock;
+        public bool ScanLines = DefaultScanLines;
+        public bool BigSky = DefaultBigSky;
 
         public void ResetDefaults()
         {
@@ -62,6 +77,10 @@ namespace FlyingCups
             SpinCups = DefaultSpinCups;
             MultiMonitor = DefaultMultiMonitor;
             RuckusCameo = DefaultRuckusCameo;
+            MixedColors = DefaultMixedColors;
+            Clock = DefaultClock;
+            ScanLines = DefaultScanLines;
+            BigSky = DefaultBigSky;
         }
 
         public Settings Clone()
@@ -74,6 +93,10 @@ namespace FlyingCups
             copy.SpinCups = SpinCups;
             copy.MultiMonitor = MultiMonitor;
             copy.RuckusCameo = RuckusCameo;
+            copy.MixedColors = MixedColors;
+            copy.Clock = Clock;
+            copy.ScanLines = ScanLines;
+            copy.BigSky = BigSky;
             copy.Clamp();
             return copy;
         }
@@ -86,6 +109,8 @@ namespace FlyingCups
             CupSize = ClampInt(CupSize, MinCupSize, MaxCupSize);
             if (MultiMonitor != MultiMonitorMode.All && MultiMonitor != MultiMonitorMode.PrimaryOnly)
                 MultiMonitor = DefaultMultiMonitor;
+            if (Clock != ClockPlace.PrimaryMonitor && Clock != ClockPlace.AllMonitors)
+                Clock = ClockPlace.Off;
         }
 
         public static string GetPortableDirectory()
@@ -221,6 +246,10 @@ namespace FlyingCups
             sb.Append("spin_cups=").Append(SpinCups ? "true" : "false").Append("\r\n");
             sb.Append("multi_monitor=").Append(MultiMonitor == MultiMonitorMode.PrimaryOnly ? "PrimaryOnly" : "All").Append("\r\n");
             sb.Append("ruckus_cameo=").Append(RuckusCameo ? "true" : "false").Append("\r\n");
+            sb.Append("mixed_colors=").Append(MixedColors ? "true" : "false").Append("\r\n");
+            sb.Append("clock=").Append(Clock.ToString()).Append("\r\n");
+            sb.Append("scan_lines=").Append(ScanLines ? "true" : "false").Append("\r\n");
+            sb.Append("big_sky=").Append(BigSky ? "true" : "false").Append("\r\n");
             return sb.ToString();
         }
 
@@ -274,6 +303,21 @@ namespace FlyingCups
                     case "ruckus_cameo":
                     case "ruckuscameo":
                         if (TryParseBool(value, out flag)) s.RuckusCameo = flag;
+                        break;
+                    case "mixed_colors":
+                    case "mixedcolors":
+                        if (TryParseBool(value, out flag)) s.MixedColors = flag;
+                        break;
+                    case "clock":
+                        s.Clock = ParseClock(value, s.Clock);
+                        break;
+                    case "scan_lines":
+                    case "scanlines":
+                        if (TryParseBool(value, out flag)) s.ScanLines = flag;
+                        break;
+                    case "big_sky":
+                    case "bigsky":
+                        if (TryParseBool(value, out flag)) s.BigSky = flag;
                         break;
                 }
             }
@@ -330,6 +374,19 @@ namespace FlyingCups
                 return MultiMonitorMode.All;
             if (lower == "primaryonly" || lower == "primary_only" || lower == "primary")
                 return MultiMonitorMode.PrimaryOnly;
+            return fallback;
+        }
+
+        static ClockPlace ParseClock(string value, ClockPlace fallback)
+        {
+            string lower = (value ?? "").Trim().ToLowerInvariant();
+            if (lower == "allmonitors" || lower == "all_monitors" || lower == "all")
+                return ClockPlace.AllMonitors;
+            if (lower == "primarymonitor" || lower == "primary_monitor" || lower == "primary")
+                return ClockPlace.PrimaryMonitor;
+            bool flag;
+            if (TryParseBool(value, out flag))
+                return flag ? ClockPlace.PrimaryMonitor : ClockPlace.Off;
             return fallback;
         }
 

@@ -2,7 +2,7 @@
 
 A standalone, zero-dependency native Windows screensaver (`b0r3dFlyingCups.scr`) bringing the classic **b0r3d 95** Flying Cups & Starfield straight to your desktop.
 
-Version 1.0, for Windows 10 and 11 (high-DPI & multi-monitor ready). Made by [b0r3d.org](https://b0r3d.org).
+Version 1.1, for Windows 10 and 11 (high-DPI & multi-monitor ready). Made by [b0r3d.org](https://b0r3d.org).
 
 ## Getting it & Installing
 
@@ -12,6 +12,15 @@ Version 1.0, for Windows 10 and 11 (high-DPI & multi-monitor ready). Made by [b0
    - Click **Configure** to open the Settings dialog with a live preview.
    - Click **Install** to select it in Windows **Screen Saver Settings** (you can also copy `b0r3dFlyingCups.scr` into `C:\Windows\System32` so it stays permanently listed in the Screen Saver dropdown).
 3. Windows SmartScreen may show **"Windows protected your PC"** because this open-source binary isn't code-signed: click **More info**, then **Run anyway**. You can check `b0r3dFlyingCups.scr.sha256` or build it locally from source.
+
+**Updating?** Put the new `b0r3dFlyingCups.scr` where the old one is. Your settings stay.
+
+## What's new in 1.1
+
+- **A clock**, **scan lines**, **cups in mixed colors** and **one big sky across all your monitors** (a beta). All four are off until you turn them on.
+- **About ten times faster.** Three screens, one of them 4K, took about 55 ms a frame and now take about 5, so big screens run smoothly too.
+- **Big screens are as full as small ones.** On anything bigger than Full HD most cups flew past outside the picture, and a 4K screen was often empty.
+- The settings window fits on small screens.
 
 ## Features & Settings
 
@@ -24,6 +33,10 @@ Open **Configure** (or click **Settings…** in Windows Screen Saver Settings) t
 - **Spin cups** (default `on`) — gently rotates each mug as it flies past.
 - **Monitors** (`All monitors` or `Primary monitor only`, default `All monitors`) — spans every connected monitor in native physical pixels (`PerMonitorV2` DPI aware).
 - **Rare Ruckus cameo** (default `off`) — enables an occasional deep-space cameo by Ruckus (~once every 45 seconds).
+- **Clock** (`Off`, `On the primary monitor` or `On all monitors`, default `Off`) — the time in green dots, among the stars and behind the cups. It follows the time format in your Windows settings, and it drifts slowly so it can't burn into the screen.
+- **Cups in mixed colors** (default `off`) — green, blue, purple, pink, orange and grey ones instead of all green.
+- **Scan lines** (default `off`) — the dark lines of an old monitor, sized to fit your screen.
+- **One big sky across all monitors (beta)** (default `off`) — joins your monitors into one sky. Everything flies out of the middle of the primary monitor, and a cup that leaves one screen flies on over the next. It needs at least two monitors. It's a beta: monitors with very different pixel sizes won't line up exactly.
 
 ### Portable-First Settings
 

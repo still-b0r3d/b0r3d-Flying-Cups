@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 
 namespace FlyingCups
 {
@@ -15,6 +16,7 @@ namespace FlyingCups
         public double Y;
         public double Z;
         public double PZ;
+        public Rectangle Home; // the screen it starts over, in the sky's pixels
     }
 
     public sealed class FlyingSprite
@@ -27,6 +29,8 @@ namespace FlyingCups
         public double Rot;
         public double RotSpeed;
         public bool Active;
+        public Rectangle Home; // the screen a cup starts over
+        public int Color; // see CupColors
     }
 
     public struct ProjectedStar
@@ -41,6 +45,7 @@ namespace FlyingCups
     public struct ProjectedSprite
     {
         public SpriteKind Kind;
+        public int Color;
         public float Cx;
         public float Cy;
         public float Size;
@@ -68,21 +73,40 @@ namespace FlyingCups
         Star[] stars;
         FlyingSprite[] cups;
         readonly FlyingSprite ruckus;
+
+        // The screens that show the sky, and how big they are together, in pixels from their common top
+        // left corner. Usually that's one screen, and it is the whole sky.
+        Rectangle[] screens;
+        Rectangle ahead;
         int width;
         int height;
+        int widest;
+
+        // Where everything flies out of: the middle of the screen ahead
+        double centerX;
+        double centerY;
         double fov;
+        int nextColor;
         double ruckusCooldown;
         double elapsedTime;
 
         static readonly Comparison<ProjectedSprite> DepthDescendingComparer = CompareDepthDescending;
 
         public StarfieldEngine(int width, int height, Settings settings, Random random)
+            : this(new[] { new Rectangle(0, 0, Math.Max(1, width), Math.Max(1, height)) }, 0, settings, random)
+        {
+        }
+
+        // One sky for several screens, placed the way Windows has them. The flight goes towards the
+        // middle of screens[ahead], which shows what it would show alone. What leaves that screen
+        // flies on over the others.
+        public StarfieldEngine(Rectangle[] screens, int ahead, Settings settings, Random random)
         {
             this.rng = random ?? new Random();
             this.settings = (settings ?? new Settings()).Clone();
             this.ruckus = new FlyingSprite { Kind = SpriteKind.Ruckus, Active = false };
-            this.ruckusCooldown = NextRuckusCooldown();
-            Initialize(width, height);
+            this.nextColor = this.rng.Next(CupColors.Count);
+            Initialize(screens, ahead);
         }
 
         public StarfieldEngine(int width, int height, Settings settings)
@@ -100,6 +124,12 @@ namespace FlyingCups
         public double RuckusCooldown { get { return ruckusCooldown; } }
         public double ElapsedTime { get { return elapsedTime; } }
 
+        // The part of the sky that a screen shows
+        public Rectangle GetScreen(int index)
+        {
+            return screens[index];
+        }
+
         public static double ComputeFov(int width)
         {
             return Math.Max(180.0, width * 0.35);
@@ -112,12 +142,13 @@ namespace FlyingCups
             return Math.Max(1, (int)Math.Round(baseCount * (starDensityPercent / 100.0)));
         }
 
+        // Makes it a sky of this size for a single screen.
         public void Resize(int newWidth, int newHeight)
         {
             int w = Math.Max(1, newWidth);
             int h = Math.Max(1, newHeight);
             if (w == width && h == height) return;
-            Initialize(w, h);
+            Initialize(new[] { new Rectangle(0, 0, w, h) }, 0);
         }
 
         public void ApplySettings(Settings newSettings)
@@ -153,8 +184,6 @@ namespace FlyingCups
 
             double speedScale = settings.Speed / 100.0;
             double starSpeed = StarBaseSpeed * speedScale;
-            double halfW = width * 0.5;
-            double halfH = height * 0.5;
 
             for (int i = 0; i < stars.Length; i++)
             {
@@ -168,8 +197,8 @@ namespace FlyingCups
                 }
 
                 double k = fov / s.Z;
-                double sx = halfW + s.X * k;
-                double sy = halfH + s.Y * k;
+                double sx = centerX + s.X * k;
+                double sy = centerY + s.Y * k;
                 if (sx < 0.0 || sx >= width || sy < 0.0 || sy >= height)
                 {
                     RespawnStar(s, false);
@@ -216,8 +245,6 @@ namespace FlyingCups
         public void GetVisibleStars(List<ProjectedStar> output)
         {
             output.Clear();
-            double halfW = width * 0.5;
-            double halfH = height * 0.5;
 
             for (int i = 0; i < stars.Length; i++)
             {
@@ -226,12 +253,12 @@ namespace FlyingCups
 
                 double k = fov / s.Z;
                 double pk = fov / s.PZ;
-                double sx = halfW + s.X * k;
-                double sy = halfH + s.Y * k;
+                double sx = centerX + s.X * k;
+                double sy = centerY + s.Y * k;
                 if (sx < 0.0 || sx >= width || sy < 0.0 || sy >= height) continue;
 
-                double px = halfW + s.X * pk;
-                double py = halfH + s.Y * pk;
+                double px = centerX + s.X * pk;
+                double py = centerY + s.Y * pk;
                 double brightness = ClampDouble((MaxStarZ - s.Z) / 900.0, 0.15, 1.0);
 
                 var ps = new ProjectedStar();
@@ -247,19 +274,17 @@ namespace FlyingCups
         public void GetDepthSortedSprites(List<ProjectedSprite> output)
         {
             output.Clear();
-            double halfW = width * 0.5;
-            double halfH = height * 0.5;
             double sizeScale = settings.CupSize / 100.0;
-            double baseMaxSize = (width < 300 ? 60.0 : Math.Max(140.0, width * 0.12)) * sizeScale;
+            double baseMaxSize = (widest < 300 ? 60.0 : Math.Max(140.0, widest * 0.12)) * sizeScale;
 
             for (int i = 0; i < cups.Length; i++)
             {
-                AddProjectedSpriteIfVisible(output, cups[i], halfW, halfH, sizeScale, baseMaxSize, 90.0);
+                AddProjectedSpriteIfVisible(output, cups[i], sizeScale, baseMaxSize, 90.0);
             }
 
             if (settings.RuckusCameo && ruckus.Active)
             {
-                AddProjectedSpriteIfVisible(output, ruckus, halfW, halfH, sizeScale, baseMaxSize * 0.78, 68.0);
+                AddProjectedSpriteIfVisible(output, ruckus, sizeScale, baseMaxSize * 0.78, 68.0);
             }
 
             // Far sprites first, nearer sprites last so nearer ones draw in front.
@@ -270,8 +295,6 @@ namespace FlyingCups
         void AddProjectedSpriteIfVisible(
             List<ProjectedSprite> output,
             FlyingSprite sprite,
-            double halfW,
-            double halfH,
             double sizeScale,
             double maxSize,
             double referenceSize)
@@ -279,8 +302,8 @@ namespace FlyingCups
             if (sprite.Z <= MinCupZ) return;
 
             double k = fov / sprite.Z;
-            double cx = halfW + sprite.X * k;
-            double cy = halfH + sprite.Y * k;
+            double cx = centerX + sprite.X * k;
+            double cy = centerY + sprite.Y * k;
             double size = ClampDouble(referenceSize * k * sizeScale, 6.0, Math.Max(6.0, maxSize));
 
             if (cx < -size || cx > width + size || cy < -size || cy > height + size)
@@ -289,6 +312,7 @@ namespace FlyingCups
             double alpha = ClampDouble((1300.0 - sprite.Z) / 900.0, 0.0, 1.0);
             var ps = new ProjectedSprite();
             ps.Kind = sprite.Kind;
+            ps.Color = settings.MixedColors ? sprite.Color : 0;
             ps.Cx = (float)cx;
             ps.Cy = (float)cy;
             ps.Size = (float)size;
@@ -298,11 +322,25 @@ namespace FlyingCups
             output.Add(ps);
         }
 
-        void Initialize(int w, int h)
+        void Initialize(Rectangle[] places, int aheadIndex)
         {
-            width = Math.Max(1, w);
-            height = Math.Max(1, h);
-            fov = ComputeFov(width);
+            Rectangle all = places[0];
+            for (int i = 1; i < places.Length; i++)
+                all = Rectangle.Union(all, places[i]);
+            screens = new Rectangle[places.Length];
+            widest = 0;
+            for (int i = 0; i < places.Length; i++)
+            {
+                screens[i] = places[i];
+                screens[i].Offset(-all.X, -all.Y);
+                widest = Math.Max(widest, screens[i].Width);
+            }
+            width = all.Width;
+            height = all.Height;
+            ahead = screens[aheadIndex];
+            centerX = ahead.X + ahead.Width * 0.5;
+            centerY = ahead.Y + ahead.Height * 0.5;
+            fov = ComputeFov(ahead.Width);
             BuildStars();
             BuildCups();
             ruckus.Active = false;
@@ -311,46 +349,58 @@ namespace FlyingCups
 
         void BuildStars()
         {
-            int count = ComputeStarCount(width, height, settings.StarDensity);
-            stars = new Star[count];
-            for (int i = 0; i < count; i++)
+            // Every screen has its own stars and cups, also when the sky is one.
+            var all = new List<Star>();
+            for (int n = 0; n < screens.Length; n++)
             {
-                var s = new Star();
-                RespawnStar(s, true);
-                stars[i] = s;
+                int count = ComputeStarCount(screens[n].Width, screens[n].Height, settings.StarDensity);
+                for (int i = 0; i < count; i++)
+                {
+                    var s = new Star();
+                    s.Home = screens[n];
+                    RespawnStar(s, true);
+                    all.Add(s);
+                }
             }
+            stars = all.ToArray();
         }
 
         void BuildCups()
         {
-            int count = settings.CupCount;
-            cups = new FlyingSprite[count];
-            for (int i = 0; i < count; i++)
+            var all = new List<FlyingSprite>();
+            for (int n = 0; n < screens.Length; n++)
             {
-                var c = new FlyingSprite();
-                c.Kind = SpriteKind.Cup;
-                c.Active = true;
-                c.X = (rng.NextDouble() - 0.5) * width * 1.5;
-                c.Y = (rng.NextDouble() - 0.5) * height * 1.5;
-                c.Z = 150.0 + ((double)i / count) * 1000.0 + rng.NextDouble() * 120.0;
-                c.Speed = 110.0 + rng.NextDouble() * 90.0;
-                c.Rot = (rng.NextDouble() - 0.5) * 0.8;
-                c.RotSpeed = (rng.NextDouble() - 0.5) * 1.2;
-                cups[i] = c;
+                int count = CountCups(screens[n]);
+                for (int i = 0; i < count; i++)
+                {
+                    var c = new FlyingSprite();
+                    c.Kind = SpriteKind.Cup;
+                    c.Active = true;
+                    c.Home = screens[n];
+                    RespawnCup(c);
+                    c.Z = 150.0 + ((double)i / count) * 1000.0 + rng.NextDouble() * 120.0;
+                    all.Add(c);
+                }
             }
+            cups = all.ToArray();
+        }
+
+        // How many cups start over a screen. In a sky over several screens they have the size they'd have on
+        // the one ahead, so a screen that's bigger than that one gets more, but at most four times as many.
+        int CountCups(Rectangle screen)
+        {
+            double share = (double)screen.Width * screen.Height / ((double)ahead.Width * ahead.Height);
+            return Math.Max(1, (int)Math.Round(settings.CupCount * Math.Min(4.0, share)));
         }
 
         void RespawnStar(Star s, bool initial)
         {
             // Match b0r3d 95's 2.2x spread while ensuring stars spawned at z=1000 stay inside
             // wide/4K screens where fov/1000 > 0.45.
-            double maxVisibleSpanX = (width * MaxStarZ / fov) * 0.96;
-            double maxVisibleSpanY = (height * MaxStarZ / fov) * 0.96;
-            double spanX = Math.Min(width * 2.2, maxVisibleSpanX);
-            double spanY = Math.Min(height * 2.2, maxVisibleSpanY);
+            double spread = Math.Min(2.2, MaxStarZ / fov * 0.96);
 
-            s.X = (rng.NextDouble() - 0.5) * spanX;
-            s.Y = (rng.NextDouble() - 0.5) * spanY;
+            s.X = (s.Home.X + rng.NextDouble() * s.Home.Width - centerX) * spread;
+            s.Y = (s.Home.Y + rng.NextDouble() * s.Home.Height - centerY) * spread;
             if (initial)
             {
                 s.Z = (MinStarZ + 1.0) + rng.NextDouble() * (MaxStarZ - MinStarZ - 1.0);
@@ -366,19 +416,28 @@ namespace FlyingCups
         void RespawnCup(FlyingSprite c)
         {
             c.Z = SpawnCupZMin + rng.NextDouble() * SpawnCupZRange;
-            c.X = (rng.NextDouble() - 0.5) * width * 1.5;
-            c.Y = (rng.NextDouble() - 0.5) * height * 1.5;
+            Place(c, c.Home, 1.0, 1.0);
             c.Speed = 110.0 + rng.NextDouble() * 90.0;
             c.Rot = (rng.NextDouble() - 0.5) * 0.8;
             c.RotSpeed = (rng.NextDouble() - 0.5) * 1.2;
+            c.Color = nextColor++ % CupColors.Count;
+        }
+
+        // Puts a sprite somewhere over a screen, far away. The spread is b0r3d 95's, but never wider than what
+        // can be seen at the depth where cups start. Without that limit, most cups on a screen wider than
+        // 1920 pixels flew past outside the picture, and a 4K screen was often empty.
+        void Place(FlyingSprite sprite, Rectangle screen, double partX, double partY)
+        {
+            double spread = Math.Min(1.5, SpawnCupZMin / fov);
+            sprite.X = (screen.X + screen.Width * (0.5 + (rng.NextDouble() - 0.5) * partX) - centerX) * spread;
+            sprite.Y = (screen.Y + screen.Height * (0.5 + (rng.NextDouble() - 0.5) * partY) - centerY) * spread;
         }
 
         void SpawnRuckus()
         {
             ruckus.Active = true;
             ruckus.Z = 1250.0;
-            ruckus.X = (rng.NextDouble() - 0.5) * width * 1.0;
-            ruckus.Y = (rng.NextDouble() - 0.5) * height * 0.9;
+            Place(ruckus, ahead, 2.0 / 3.0, 0.6);
             ruckus.Speed = 135.0 + rng.NextDouble() * 45.0;
             ruckus.Rot = (rng.NextDouble() - 0.5) * 0.6;
             double spinDir = rng.Next(2) == 0 ? -1.0 : 1.0;

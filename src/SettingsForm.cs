@@ -8,6 +8,7 @@ namespace FlyingCups
     sealed class SettingsForm : Form
     {
         readonly Settings workingSettings;
+        readonly GroupBox previewGroup;
         readonly PreviewPanel previewPanel;
         readonly TrackBar cupCountSlider;
         readonly Label cupCountValue;
@@ -18,8 +19,12 @@ namespace FlyingCups
         readonly TrackBar cupSizeSlider;
         readonly Label cupSizeValue;
         readonly ComboBox monitorCombo;
+        readonly ComboBox clockCombo;
         readonly CheckBox spinCupsCheck;
+        readonly CheckBox mixedColorsCheck;
         readonly CheckBox ruckusCameoCheck;
+        readonly CheckBox scanLinesCheck;
+        readonly CheckBox bigSkyCheck;
         readonly Icon appIcon;
         bool syncingUi;
 
@@ -49,7 +54,7 @@ namespace FlyingCups
             root.Dock = DockStyle.Fill;
 
             // Live mini-preview box framed like a classic CRT monitor inset
-            var previewGroup = new GroupBox();
+            previewGroup = new GroupBox();
             previewGroup.Text = "Live Preview";
             previewGroup.AutoSize = false;
             previewGroup.Height = 188;
@@ -87,38 +92,14 @@ namespace FlyingCups
             AddSliderRow(grid, row++, "Star Density:", Settings.MinStarDensity, Settings.MaxStarDensity, 25, 10, 25, out starDensitySlider, out starDensityValue);
             AddSliderRow(grid, row++, "Cup Size:", Settings.MinCupSize, Settings.MaxCupSize, 10, 5, 20, out cupSizeSlider, out cupSizeValue);
 
-            var monitorLabel = new Label();
-            monitorLabel.Text = "Monitors:";
-            monitorLabel.AutoSize = true;
-            monitorLabel.Anchor = AnchorStyles.Left;
-            monitorLabel.Margin = new Padding(0, 8, 8, 6);
+            monitorCombo = AddComboRow(grid, row++, "Monitors:", "All monitors", "Primary monitor only");
+            clockCombo = AddComboRow(grid, row++, "Clock:", "Off", "On the primary monitor", "On all monitors");
 
-            monitorCombo = new ComboBox();
-            monitorCombo.DropDownStyle = ComboBoxStyle.DropDownList;
-            monitorCombo.Items.Add("All monitors");
-            monitorCombo.Items.Add("Primary monitor only");
-            monitorCombo.Dock = DockStyle.Fill;
-            monitorCombo.Margin = new Padding(0, 6, 0, 6);
-
-            grid.Controls.Add(monitorLabel, 0, row);
-            grid.Controls.Add(monitorCombo, 1, row);
-            grid.SetColumnSpan(monitorCombo, 2);
-            row++;
-
-            spinCupsCheck = new CheckBox();
-            spinCupsCheck.Text = "Spin cups as they fly";
-            spinCupsCheck.AutoSize = true;
-            spinCupsCheck.Margin = new Padding(0, 6, 0, 2);
-            grid.Controls.Add(spinCupsCheck, 0, row);
-            grid.SetColumnSpan(spinCupsCheck, 3);
-            row++;
-
-            ruckusCameoCheck = new CheckBox();
-            ruckusCameoCheck.Text = "Rare Ruckus cameo (deep-space cat sighting)";
-            ruckusCameoCheck.AutoSize = true;
-            ruckusCameoCheck.Margin = new Padding(0, 2, 0, 4);
-            grid.Controls.Add(ruckusCameoCheck, 0, row);
-            grid.SetColumnSpan(ruckusCameoCheck, 3);
+            spinCupsCheck = AddCheckRow(grid, row++, "Spin cups as they fly");
+            mixedColorsCheck = AddCheckRow(grid, row++, "Cups in mixed colors");
+            ruckusCameoCheck = AddCheckRow(grid, row++, "Rare Ruckus cameo (deep-space cat sighting)");
+            scanLinesCheck = AddCheckRow(grid, row++, "Scan lines, like on an old monitor");
+            bigSkyCheck = AddCheckRow(grid, row++, "One big sky across all monitors (beta)");
 
             optionsGroup.Controls.Add(grid);
             root.Controls.Add(optionsGroup);
@@ -185,13 +166,33 @@ namespace FlyingCups
             starDensitySlider.ValueChanged += OnControlChanged;
             cupSizeSlider.ValueChanged += OnControlChanged;
             monitorCombo.SelectedIndexChanged += OnControlChanged;
+            clockCombo.SelectedIndexChanged += OnControlChanged;
             spinCupsCheck.CheckedChanged += OnControlChanged;
+            mixedColorsCheck.CheckedChanged += OnControlChanged;
             ruckusCameoCheck.CheckedChanged += OnRuckusChanged;
+            scanLinesCheck.CheckedChanged += OnControlChanged;
+            bigSkyCheck.CheckedChanged += OnControlChanged;
 
             SyncControlsFromSettings();
         }
 
         public Settings ResultSettings { get { return workingSettings.Clone(); } }
+
+        // On a small screen with big text the window can be taller than the room there is, and its buttons
+        // would be out of reach. Then the preview gives way.
+        protected override void OnLoad(EventArgs e)
+        {
+            ShrinkToFit(Screen.FromControl(this).WorkingArea.Height);
+            base.OnLoad(e);
+        }
+
+        internal void ShrinkToFit(int room)
+        {
+            int tooTall = Height - room;
+            if (tooTall <= 0) return;
+            previewGroup.MinimumSize = new Size(previewGroup.MinimumSize.Width, 0);
+            previewGroup.Height = Math.Max(previewGroup.Height / 3, previewGroup.Height - tooTall);
+        }
 
         static void AddSliderRow(
             TableLayoutPanel grid,
@@ -234,6 +235,37 @@ namespace FlyingCups
             grid.Controls.Add(readout, 2, row);
         }
 
+        static ComboBox AddComboRow(TableLayoutPanel grid, int row, string labelText, params string[] choices)
+        {
+            var label = new Label();
+            label.Text = labelText;
+            label.AutoSize = true;
+            label.Anchor = AnchorStyles.Left;
+            label.Margin = new Padding(0, 4, 8, 4);
+
+            var combo = new ComboBox();
+            combo.DropDownStyle = ComboBoxStyle.DropDownList;
+            combo.Items.AddRange(choices);
+            combo.Dock = DockStyle.Fill;
+            combo.Margin = new Padding(0, 4, 0, 4);
+
+            grid.Controls.Add(label, 0, row);
+            grid.Controls.Add(combo, 1, row);
+            grid.SetColumnSpan(combo, 2);
+            return combo;
+        }
+
+        static CheckBox AddCheckRow(TableLayoutPanel grid, int row, string text)
+        {
+            var check = new CheckBox();
+            check.Text = text;
+            check.AutoSize = true;
+            check.Margin = new Padding(0, 3, 0, 2);
+            grid.Controls.Add(check, 0, row);
+            grid.SetColumnSpan(check, 3);
+            return check;
+        }
+
         void SyncControlsFromSettings()
         {
             syncingUi = true;
@@ -245,8 +277,12 @@ namespace FlyingCups
                 starDensitySlider.Value = workingSettings.StarDensity;
                 cupSizeSlider.Value = workingSettings.CupSize;
                 monitorCombo.SelectedIndex = workingSettings.MultiMonitor == MultiMonitorMode.PrimaryOnly ? 1 : 0;
+                clockCombo.SelectedIndex = (int)workingSettings.Clock;
                 spinCupsCheck.Checked = workingSettings.SpinCups;
+                mixedColorsCheck.Checked = workingSettings.MixedColors;
                 ruckusCameoCheck.Checked = workingSettings.RuckusCameo;
+                scanLinesCheck.Checked = workingSettings.ScanLines;
+                bigSkyCheck.Checked = workingSettings.BigSky;
                 UpdateReadouts();
                 previewPanel.ApplySettings(workingSettings);
             }
@@ -262,6 +298,9 @@ namespace FlyingCups
             speedValue.Text = workingSettings.Speed + "%";
             starDensityValue.Text = workingSettings.StarDensity + "%";
             cupSizeValue.Text = workingSettings.CupSize + "%";
+
+            // With a single monitor there is nothing to join.
+            bigSkyCheck.Enabled = workingSettings.MultiMonitor == MultiMonitorMode.All;
         }
 
         void PullSettingsFromControls()
@@ -271,8 +310,12 @@ namespace FlyingCups
             workingSettings.StarDensity = starDensitySlider.Value;
             workingSettings.CupSize = cupSizeSlider.Value;
             workingSettings.MultiMonitor = monitorCombo.SelectedIndex == 1 ? MultiMonitorMode.PrimaryOnly : MultiMonitorMode.All;
+            workingSettings.Clock = (ClockPlace)clockCombo.SelectedIndex;
             workingSettings.SpinCups = spinCupsCheck.Checked;
+            workingSettings.MixedColors = mixedColorsCheck.Checked;
             workingSettings.RuckusCameo = ruckusCameoCheck.Checked;
+            workingSettings.ScanLines = scanLinesCheck.Checked;
+            workingSettings.BigSky = bigSkyCheck.Checked;
             workingSettings.Clamp();
             UpdateReadouts();
             previewPanel.ApplySettings(workingSettings);
@@ -341,11 +384,8 @@ namespace FlyingCups
 
         sealed class PreviewPanel : Panel
         {
-            readonly StarfieldEngine engine;
-            readonly StarfieldRenderer renderer;
-            readonly Timer timer;
-            readonly Stopwatch clock;
-            long lastTicks;
+            readonly Flight flight;
+            readonly StarfieldRenderer renderer = new StarfieldRenderer();
 
             public PreviewPanel(Settings settings)
             {
@@ -359,41 +399,26 @@ namespace FlyingCups
                     true);
                 UpdateStyles();
 
-                engine = new StarfieldEngine(340, 160, settings);
-                renderer = new StarfieldRenderer();
-                clock = Stopwatch.StartNew();
-                lastTicks = clock.ElapsedTicks;
-
-                timer = new Timer();
-                timer.Interval = StarfieldRenderer.FrameInterval;
-                timer.Tick += OnTick;
-                timer.Start();
+                flight = new Flight(new StarfieldEngine(340, 160, settings));
+                flight.Moved += Invalidate;
+                flight.Start();
             }
 
             public void ApplySettings(Settings settings)
             {
-                engine.ApplySettings(settings);
+                flight.Engine.ApplySettings(settings);
             }
 
             public void TriggerRuckusPreview()
             {
-                engine.TriggerRuckusCameoNow();
-            }
-
-            void OnTick(object sender, EventArgs e)
-            {
-                long now = clock.ElapsedTicks;
-                double dt = (double)(now - lastTicks) / Stopwatch.Frequency;
-                lastTicks = now;
-                engine.Step(dt);
-                Invalidate();
+                flight.Engine.TriggerRuckusCameoNow();
             }
 
             protected override void OnResize(EventArgs e)
             {
                 base.OnResize(e);
-                if (engine != null && ClientSize.Width > 0 && ClientSize.Height > 0)
-                    engine.Resize(ClientSize.Width, ClientSize.Height);
+                if (flight != null && ClientSize.Width > 0 && ClientSize.Height > 0)
+                    flight.Engine.Resize(ClientSize.Width, ClientSize.Height);
             }
 
             protected override void OnPaintBackground(PaintEventArgs e)
@@ -403,20 +428,15 @@ namespace FlyingCups
 
             protected override void OnPaint(PaintEventArgs e)
             {
-                renderer.Render(e.Graphics, engine);
+                renderer.Render(e.Graphics, flight.Engine);
             }
 
             protected override void Dispose(bool disposing)
             {
                 if (disposing)
                 {
-                    if (timer != null)
-                    {
-                        timer.Stop();
-                        timer.Dispose();
-                    }
-                    if (renderer != null)
-                        renderer.Dispose();
+                    flight.Dispose();
+                    renderer.Dispose();
                 }
                 base.Dispose(disposing);
             }
